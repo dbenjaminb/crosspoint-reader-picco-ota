@@ -83,11 +83,27 @@ bool writeRecord(BootState& current, BootRecord& rec) {
 
 bool canStartTrial(BootState& state) {
   if (!isPresent() || !readState(state)) return false;
-  if (!trialAllowed(state.records, state.newest, runningSlot())) {
+  if (runningOnTrial(state.records, state.newest, runningSlot())) {
     LOG_ERR("PLDR", "running copy is still on trial (seq=%u); not starting another update",
             static_cast<unsigned>(state.records[state.newest].seq));
     return false;
   }
+  return true;
+}
+
+bool trialPending() {
+  BootState state;
+  return isPresent() && readState(state) && runningOnTrial(state.records, state.newest, runningSlot());
+}
+
+bool confirm() {
+  BootState state;
+  if (!isPresent()) return true;
+  if (!readState(state)) return false;
+  if (!runningOnTrial(state.records, state.newest, runningSlot())) return true;
+  BootRecord rec = confirmRecord(state.records, state.newest);
+  if (!writeRecord(state, rec)) return false;
+  LOG_INF("PLDR", "copy %c confirmed (seq=%u)", 'A' + runningSlot(), static_cast<unsigned>(rec.seq));
   return true;
 }
 

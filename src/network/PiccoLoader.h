@@ -28,11 +28,20 @@ bool writeRecord(BootState& current, BootRecord& rec);
 
 // An update, in two steps around writing the inactive copy. canStartTrial()
 // reads the boot state into `state` and refuses (false, logged) when it can't be
-// read or when the running copy is itself still on trial (see trialAllowed()).
+// read or when the running copy is itself still on trial (see runningOnTrial()).
 // Call it before touching the inactive copy. After the copy has been written and
 // checked, startTrial() writes the TRIAL record naming it, with the image's
 // length (appended hash included) and appended SHA-256.
 bool canStartTrial(BootState& state);
+
+// A trial copy confirms itself: when the newest record is a TRIAL of the running
+// copy, trialPending() is true and confirm() writes the same record as VALID
+// (seq + 1), so the loader keeps booting this copy without counting tries.
+// confirm() returns true when there is nothing to confirm (no loader, no trial
+// of this copy). Callers must not confirm after a crash: a copy that crashed at
+// start-up has to use up its tries and roll back.
+bool trialPending();
+bool confirm();
 bool startTrial(BootState& state, uint32_t len, const uint8_t sha256[32]);
 
 }  // namespace picco_loader

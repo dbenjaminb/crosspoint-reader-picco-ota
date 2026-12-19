@@ -76,12 +76,16 @@ bool writeAllowed(int running, uint32_t addr, uint32_t size);
 // VALID record for copy A with seq 1 when `newest` is -1.
 BootRecord nextRecord(const BootRecord records[2], int newest);
 
-// Whether firmware running from `running` may overwrite the other copy for an
-// update: not while the newest record is a TRIAL of `running` itself. That
-// record's fallback is the other copy, and the loader's rollback boots a
-// fallback without a full check, so a failed update there could leave a record
-// pointing at a broken copy. Confirm first (or let the trial roll back).
-bool trialAllowed(const BootRecord records[2], int newest, int running);
+// Whether the copy `running` is itself on trial: the newest record is TRIAL with
+// `running` active. Such a copy must confirm (confirmRecord()) before an update
+// may overwrite the other copy: that record's fallback is the other copy, and the
+// loader's rollback boots a fallback without a full check, so a failed update
+// there could leave a record pointing at a broken copy.
+bool runningOnTrial(const BootRecord records[2], int newest, int running);
+
+// The record that confirms the newest one (a TRIAL of the running copy): the same
+// record, VALID, with seq + 1. Not sealed.
+BootRecord confirmRecord(const BootRecord records[2], int newest);
 
 // The record that hands the next boot to the copy other than `running`, on trial
 // (kDefaultMaxTries), falling back to `running`; `len` and `sha256` are the new

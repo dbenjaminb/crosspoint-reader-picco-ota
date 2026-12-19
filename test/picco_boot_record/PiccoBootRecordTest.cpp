@@ -194,18 +194,49 @@ TEST(PiccoBootRecord, TrialRecordFromBAndWithoutARecord) {
   EXPECT_EQ(r.len[kSlotA], 0u);
 }
 
-TEST(PiccoBootRecord, NoUpdateWhileTheRunningCopyIsOnTrial) {
+TEST(PiccoBootRecord, RunningOnTrial) {
   const BootRecord trialB = load(kTrialRecord);  // TRIAL, active B, fallback A
   const BootRecord withTrial[2] = {load(kInstallRecord), trialB};
   // Running B, B still on trial: overwriting A (its fallback) is refused.
-  EXPECT_FALSE(trialAllowed(withTrial, 1, kSlotB));
+  EXPECT_TRUE(runningOnTrial(withTrial, 1, kSlotB));
   // Running A while B's trial is pending (e.g. B failed to load): A may update B.
-  EXPECT_TRUE(trialAllowed(withTrial, 1, kSlotA));
+  EXPECT_FALSE(runningOnTrial(withTrial, 1, kSlotA));
   // VALID newest, or no record at all: allowed.
   const BootRecord install[2] = {load(kInstallRecord), erased()};
-  EXPECT_TRUE(trialAllowed(install, 0, kSlotA));
+  EXPECT_FALSE(runningOnTrial(install, 0, kSlotA));
   const BootRecord none[2] = {erased(), erased()};
-  EXPECT_TRUE(trialAllowed(none, -1, kSlotA));
+  EXPECT_FALSE(runningOnTrial(none, -1, kSlotA));
+}
+
+TEST(PiccoBootRecord, ConfirmRecord) {
+  // Copy B on trial (sector 1, seq 2, one try used) confirms: same record, VALID, seq 3,
+  // tries reset; it goes to sector 0.
+  const BootRecord records[2] = {load(kInstallRecord), load(kTrialRecord)};
+  ASSERT_TRUE(runningOnTrial(records, 1, kSlotB));
+  BootRecord r = confirmRecord(records, 1);
+  seal(r);
+  EXPECT_TRUE(isValid(r));
+  EXPECT_EQ(r.seq, 3u);
+  EXPECT_EQ(r.state, kStateValid);
+  EXPECT_EQ(r.active, kSlotB);
+  EXPECT_EQ(r.fallback, kSlotA);
+  EXPECT_EQ(r.tries, 0xFFFFFFFFu);
+  EXPECT_EQ(triesUsed(r), 0);
+  const BootRecord trial = load(kTrialRecord);
+  EXPECT_EQ(r.len[kSlotB], trial.len[kSlotB]);
+  EXPECT_EQ(std::memcmp(r.sha256, trial.sha256, sizeof(r.sha256)), 0);
+  EXPECT_EQ(targetSector(1), 0);
+  // Once confirmed, nothing is pending.
+  const BootRecord after[2] = {r, load(kTrialRecord)};
+  EXPECT_EQ(pickNewest(after[0], after[1]), 0);
+  EXPECT_FALSE(runningOnTrial(after, 0, kSlotB));
+}
+
+TEST(PiccoBootRecord, RunningOnTrialIgnoresInvalidRecords) {
+  BootRecord bad = load(kTrialRecord);
+  bad.crc32 ^= 1;
+  const BootRecord records[2] = {erased(), bad};
+  EXPECT_FALSE(runningOnTrial(records, 1, kSlotB));
 }
 
 TEST(PiccoBootRecord, SlotOfAppDesc) {

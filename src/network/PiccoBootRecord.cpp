@@ -87,10 +87,16 @@ BootRecord nextRecord(const BootRecord records[2], int newest) {
   return r;
 }
 
-bool trialAllowed(const BootRecord records[2], int newest, int running) {
-  if (newest != 0 && newest != 1) return true;
+bool runningOnTrial(const BootRecord records[2], int newest, int running) {
+  if (newest != 0 && newest != 1) return false;
   const BootRecord& r = records[newest];
-  return !(r.state == kStateTrial && r.active == running);
+  return isValid(r) && r.state == kStateTrial && r.active == running;
+}
+
+BootRecord confirmRecord(const BootRecord records[2], int newest) {
+  BootRecord r = nextRecord(records, newest);
+  r.state = kStateValid;
+  return r;
 }
 
 BootRecord trialRecord(const BootRecord records[2], int newest, int running, uint32_t len, const uint8_t sha256[32]) {

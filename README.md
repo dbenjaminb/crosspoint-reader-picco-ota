@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Changes 1, 3 and 4 (loader detection, write permission, SD update path) implemented, host-tested and built; not yet tested on hardware. The rest: design |
+| CrossPoint changes (below) | This fork | Changes 1, 3, 4 and 6 (loader detection, write permission, SD update path, confirm) implemented, host-tested and built; not yet tested on hardware. The rest: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -108,11 +108,12 @@ as before.
    Picco builds must also fetch **this fork's** releases: `OtaUpdater.cpp:23` points at
    upstream's, and an upstream build has no confirm step, so it would roll back after three
    boots every time.
-6. **Confirm the new copy.** At the end of `setup()`, once the first screen is shown, a trial
-   copy writes its `VALID` record. Not after a crash (`rebootedFromPanic`), so a build that
-   crashes at start-up still rolls back. `enterDeepSleep()` also confirms if the copy is still on
-   trial: otherwise every wake uses up a try and runs a full SHA-256, and three sleeps would roll
-   the update back.
+6. **Confirm the new copy.** Once the first real screen (Home or the reader) has painted, a
+   trial copy writes its `VALID` record. Not after a crash (`rebootedFromPanic`), so a build that
+   crashes at start-up or while opening Home still rolls back. If that write fails,
+   `enterDeepSleep()` retries it: otherwise every wake uses up a try and runs a full SHA-256, and
+   three sleeps would roll the update back. Implemented as `picco_loader::confirm()`, which does
+   nothing unless the newest record is a trial of the running copy.
 7. **Audit for "my image starts at the partition start".** Found so far:
    - `firmware_flash::runningPartitionChipId()` reads the chip id from the start of `app`, which
      is the loader's header. The loader is an ESP32-S3 image too, so the id matches.
