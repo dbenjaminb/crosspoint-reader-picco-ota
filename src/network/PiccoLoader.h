@@ -26,4 +26,13 @@ bool readState(BootState& out);
 // is updated to include `rec`, so it can serve the next write.
 bool writeRecord(BootState& current, BootRecord& rec);
 
+// An update, in two steps around writing the inactive copy. canStartTrial()
+// reads the boot state into `state` and refuses (false, logged) when it can't be
+// read or when the running copy is itself still on trial (see trialAllowed()).
+// Call it before touching the inactive copy. After the copy has been written and
+// checked, startTrial() writes the TRIAL record naming it, with the image's
+// length (appended hash included) and appended SHA-256.
+bool canStartTrial(BootState& state);
+bool startTrial(BootState& state, uint32_t len, const uint8_t sha256[32]);
+
 }  // namespace picco_loader

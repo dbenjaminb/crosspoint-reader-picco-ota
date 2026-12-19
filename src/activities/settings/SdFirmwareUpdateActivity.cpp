@@ -6,7 +6,6 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
-#include <esp_ota_ops.h>
 
 #include "MappedInputManager.h"
 #include "activities/home/FileBrowserActivity.h"
@@ -75,17 +74,14 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
   firmwareSize = file.fileSize();
   file.close();
 
-  // Resolve the next-update partition directly via the OTA API. Previously this
-  // probed via Update.begin(firmwareSize)/Update.abort() to learn the partition
-  // size, which had the side effect of erasing partition state and was wasted
-  // work since we only need the size bound for validation here.
-  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
-  if (!dest) {
-    LOG_ERR("FW", "no next-update partition available");
+  // Where the image goes and how large it may be: the next OTA app partition, or
+  // on a Picco under the A/B loader the inactive copy (firmware_flash decides).
+  const size_t partitionLimit = firmware_flash::updateSizeLimit();
+  if (partitionLimit == 0) {
+    LOG_ERR("FW", "no update destination available");
     errorMessage = tr(STR_INVALID_FIRMWARE);
     return false;
   }
-  const size_t partitionLimit = dest->size;
   if (firmwareSize > partitionLimit) {
     LOG_ERR("FW", "firmware (%u bytes) exceeds partition (%u bytes)", static_cast<unsigned>(firmwareSize),
             static_cast<unsigned>(partitionLimit));

@@ -81,6 +81,21 @@ bool writeRecord(BootState& current, BootRecord& rec) {
   return true;
 }
 
+bool canStartTrial(BootState& state) {
+  if (!isPresent() || !readState(state)) return false;
+  if (!trialAllowed(state.records, state.newest, runningSlot())) {
+    LOG_ERR("PLDR", "running copy is still on trial (seq=%u); not starting another update",
+            static_cast<unsigned>(state.records[state.newest].seq));
+    return false;
+  }
+  return true;
+}
+
+bool startTrial(BootState& state, uint32_t len, const uint8_t sha256[32]) {
+  BootRecord rec = trialRecord(state.records, state.newest, runningSlot(), len, sha256);
+  return writeRecord(state, rec);
+}
+
 }  // namespace picco_loader
 
 // ESP-IDF's check before every erase or write of the main flash. The prebuilt core

@@ -32,6 +32,9 @@ enum class Result {
   ERASE_FAIL,
   WRITE_FAIL,
   OTADATA_FAIL,
+  NO_HASH,          // Picco A/B: image has no appended SHA-256, which the loader requires
+  VERIFY_FAIL,      // Picco A/B: the written copy does not read back with the image's hash
+  BOOT_STATE_FAIL,  // Picco A/B: the TRIAL boot-state record could not be read or written
 };
 
 // Progress callback: called after every chunk write. `written`/`total` are bytes.
@@ -41,6 +44,12 @@ using ProgressCb = void (*)(size_t written, size_t total, void* ctx);
 // next OTA app partition with interleaved 64 KiB erase + sector writes. On
 // success switches otadata via ota_boot::switchTo. Caller is responsible for
 // ESP.restart() afterwards.
+//
+// Picco under the A/B loader (picco_loader::isPresent()): writes the inactive
+// copy instead, reads it back from flash and checks its SHA-256 against the
+// image's appended hash, then writes a TRIAL boot-state record naming the new
+// copy (fallback: the running one). otadata is not touched. The loader boots the
+// new copy on trial after the caller's restart; see docs/picco-ab-updates.md.
 //
 // `alreadyValidated` lets callers that have just run `validateImageFile()`
 // themselves (e.g. SdFirmwareUpdateActivity, which validates before showing
@@ -55,6 +64,8 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
 // FirmwareBoardTag.h) and rejects an image tagged for a different board.
 // Run this before flashing a candidate firmware so a truncated/corrupted/
 // wrong-board .bin never reaches otadata.
+// On a Picco under the A/B loader it also requires the appended SHA-256 (NO_HASH),
+// which the loader checks before it boots a copy.
 //
 // `partitionSize` is the size of the destination OTA partition; pass 0 to
 // skip the size-fits-partition check (e.g. when validating ahead of partition
@@ -63,6 +74,11 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
 Result validateImageFile(const char* sdPath, size_t partitionSize);
 
 const char* resultName(Result r);
+
+// Size limit for an update image on this device: the inactive copy on a Picco
+// under the A/B loader, else the next OTA app partition. 0 when there is no
+// place to update to.
+size_t updateSizeLimit();
 
 // Returns the chip_id (esp_image_header_t offset 12) of the currently-running
 // image, or 0xFFFF if it cannot be read. Because the running slot booted

@@ -3,6 +3,7 @@
 #if FREEINK_DEVICE_PICCO
 
 #include <bit>
+#include <cstring>
 
 namespace picco_loader {
 
@@ -83,6 +84,24 @@ BootRecord nextRecord(const BootRecord records[2], int newest) {
   r.state = kStateValid;
   r.fallback = kSlotA;
   r.maxTries = kDefaultMaxTries;
+  return r;
+}
+
+bool trialAllowed(const BootRecord records[2], int newest, int running) {
+  if (newest != 0 && newest != 1) return true;
+  const BootRecord& r = records[newest];
+  return !(r.state == kStateTrial && r.active == running);
+}
+
+BootRecord trialRecord(const BootRecord records[2], int newest, int running, uint32_t len, const uint8_t sha256[32]) {
+  const int target = 1 - running;
+  BootRecord r = nextRecord(records, newest);
+  r.active = static_cast<uint8_t>(target);
+  r.fallback = static_cast<uint8_t>(running);
+  r.state = kStateTrial;
+  r.maxTries = kDefaultMaxTries;
+  r.len[target] = len;
+  std::memcpy(r.sha256[target], sha256, sizeof(r.sha256[target]));
   return r;
 }
 

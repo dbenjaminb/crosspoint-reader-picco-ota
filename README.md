@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Changes 1 and 3 (loader detection, write permission) implemented, host-tested and built; not yet tested on hardware. The rest: design |
+| CrossPoint changes (below) | This fork | Changes 1, 3 and 4 (loader detection, write permission, SD update path) implemented, host-tested and built; not yet tested on hardware. The rest: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -87,15 +87,18 @@ as before.
    Without the loader every write goes to the real check unchanged.
    `scripts/check_picco_wrap.py` fails the build if a Picco environment lacks the link flag.
 4. **Write updates to the inactive copy.** `firmware_flash::flashFromSdPath()`
-   (`src/network/FirmwareFlasher.cpp`) gets a Picco branch:
+   (`src/network/FirmwareFlasher.cpp`) has a Picco branch, used under the loader. It refuses to
+   start while the running copy is itself still on trial (its fallback is the copy an update
+   overwrites). Then:
    - destination: the other copy (7.125 MiB), not `esp_ota_get_next_update_partition()`;
    - the existing file check (`validateImageFile()`: header, segments, checksum, SHA-256 trailer,
-     board tag) runs first, with the copy's size as the limit;
+     board tag) runs first, with the copy's size as the limit; under the loader it also requires
+     the appended SHA-256, which the loader checks before it boots a copy;
    - erase and write stay interleaved per 64 KB, so only the blocks the image needs are erased;
-   - new: read the written copy back **from flash** and compare its SHA-256 with the image's
-     appended hash;
+   - new: read the written copy back **from flash** and check that the SHA-256 of its body
+     equals the image's appended hash stored after it (the loader's own check);
    - then write a `TRIAL` record (active = new copy, fallback = running copy, the image's length
-     and hash) instead of switching otadata, and restart.
+     and hash) instead of switching otadata; the caller restarts.
 5. **Wi-Fi updates go through the same path.** `OtaUpdater::installUpdate()` streams into
    `esp_ota_begin()`, which can't work on the Picco (its only OTA partition is the running one).
    On the Picco it would instead download the image to the SD card

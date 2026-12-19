@@ -152,6 +152,62 @@ TEST(PiccoBootRecord, FreshRecordWithoutAValidOne) {
   EXPECT_EQ(r.len[0], 0u);
 }
 
+TEST(PiccoBootRecord, TrialRecordMatchesTheLoaderTools) {
+  // An update from copy A (install record in sector 0) to copy B: the same record
+  // mkstate.py makes, before the loader used a try.
+  const BootRecord records[2] = {load(kInstallRecord), erased()};
+  const BootRecord expected = load(kTrialRecord);
+  BootRecord r = trialRecord(records, 0, kSlotA, expected.len[kSlotB], expected.sha256[kSlotB]);
+  seal(r);
+  BootRecord want = expected;
+  want.tries = 0xFFFFFFFFu;
+  EXPECT_EQ(std::memcmp(&r, &want, sizeof(r)), 0);
+  EXPECT_EQ(targetSector(0), 1);
+}
+
+TEST(PiccoBootRecord, TrialRecordFromBAndWithoutARecord) {
+  uint8_t sha[32];
+  std::memset(sha, 0xAB, sizeof(sha));
+  // Running B after a confirmed update: the trial goes to A, B's entry is kept.
+  BootRecord valid = load(kTrialRecord);
+  valid.state = kStateValid;
+  seal(valid);
+  const BootRecord records[2] = {erased(), valid};
+  BootRecord r = trialRecord(records, 1, kSlotB, 300000, sha);
+  EXPECT_EQ(r.seq, valid.seq + 1);
+  EXPECT_EQ(r.active, kSlotA);
+  EXPECT_EQ(r.fallback, kSlotB);
+  EXPECT_EQ(r.state, kStateTrial);
+  EXPECT_EQ(r.len[kSlotA], 300000u);
+  EXPECT_EQ(std::memcmp(r.sha256[kSlotA], sha, 32), 0);
+  EXPECT_EQ(r.len[kSlotB], valid.len[kSlotB]);
+  EXPECT_EQ(std::memcmp(r.sha256[kSlotB], valid.sha256[kSlotB], 32), 0);
+
+  // No record yet (the loader boots A): seq 1, A's entry unknown (len 0).
+  const BootRecord none[2] = {erased(), erased()};
+  r = trialRecord(none, -1, kSlotA, 300000, sha);
+  seal(r);
+  EXPECT_TRUE(isValid(r));
+  EXPECT_EQ(r.seq, 1u);
+  EXPECT_EQ(r.active, kSlotB);
+  EXPECT_EQ(r.fallback, kSlotA);
+  EXPECT_EQ(r.len[kSlotA], 0u);
+}
+
+TEST(PiccoBootRecord, NoUpdateWhileTheRunningCopyIsOnTrial) {
+  const BootRecord trialB = load(kTrialRecord);  // TRIAL, active B, fallback A
+  const BootRecord withTrial[2] = {load(kInstallRecord), trialB};
+  // Running B, B still on trial: overwriting A (its fallback) is refused.
+  EXPECT_FALSE(trialAllowed(withTrial, 1, kSlotB));
+  // Running A while B's trial is pending (e.g. B failed to load): A may update B.
+  EXPECT_TRUE(trialAllowed(withTrial, 1, kSlotA));
+  // VALID newest, or no record at all: allowed.
+  const BootRecord install[2] = {load(kInstallRecord), erased()};
+  EXPECT_TRUE(trialAllowed(install, 0, kSlotA));
+  const BootRecord none[2] = {erased(), erased()};
+  EXPECT_TRUE(trialAllowed(none, -1, kSlotA));
+}
+
 TEST(PiccoBootRecord, SlotOfAppDesc) {
   EXPECT_EQ(slotOfAppDesc(0x100020), kSlotA);
   EXPECT_EQ(slotOfAppDesc(0x820020), kSlotB);
