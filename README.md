@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Design, for review |
+| CrossPoint changes (below) | This fork | Design agreed (decisions below); implementation next |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -124,15 +124,18 @@ as before.
     `picco-gh_release` and uploads `crosspoint-<version>-picco.bin` when a release is published.
     The fork needs its first release, in a version scheme the updater can order (see below).
 
-Open questions, for the maintainer of this fork:
+Decisions (maintainer, 2026-12-19):
 
-- Is "first screen shown" late enough to confirm, or should a new copy run for a while first?
-- Wi-Fi updates through an SD-card file (proposed), or streamed straight into flash?
-- Should *About* show which copy is running (A or B)?
-- A loader-aware USB upload now, or later?
-- Which version scheme for this fork's releases? `ota_version::isNewerThan()` compares only
-  major.minor.patch and pre-release vs stable, so `2.1.0-ab.1` and `2.1.0-ab.2` count as equal.
-  Own patch numbers, or extend the comparison?
+- **Confirm** once the first screen is shown, not after a crash (`rebootedFromPanic`), and in
+  `enterDeepSleep()` if still on trial. Not "after running for a while": the device may sleep
+  first, and each wake would use up a try.
+- **Wi-Fi updates go through an SD-card file**, then the SD update path: one write path, and the
+  whole image is checked before flash is touched.
+- ***About* shows the running copy** (A or B), only when the loader is present.
+- **Loader-aware USB upload: later.** For now the USB upload and the web installer are
+  documented as replacing the loader; the loader repository's tools can flash a copy for testing.
+- **Version scheme:** extend `ota_version::isNewerThan()` to order pre-release suffixes, so this
+  fork can release `2.1.0-ab.1`, `2.1.0-ab.2`, … and stay tied to upstream's version numbers.
 
 The steps, in order (decisions, baseline build, one commit per change, releases, tests, docs), are
 in the [implementation plan](docs/picco-ab-updates.md#implementation-plan).
