@@ -156,8 +156,12 @@ and is committed only with the maintainer's approval.
 
 ### Step 0: decisions (maintainer)
 
-- The open questions in the README: when a new copy confirms; Wi-Fi updates through the SD card
-  or streamed; whether *About* shows the running copy; a loader-aware USB upload now or later.
+**Decided (2026-12-19):** confirm once the first screen is shown (not after a panic) and before
+deep sleep; Wi-Fi updates go through an SD-card file; *About* shows the running copy when the
+loader is present; a loader-aware USB upload later; extend the version comparison to order
+pre-release suffixes (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0`). The two items below are the
+reasons the last decisions were needed.
+
 - **Where Picco updates come from.** `OtaUpdater.cpp:23` fetches upstream's latest release
   (`crosspoint-reader/crosspoint-reader`) and its `crosspoint-<version>-picco.bin`. Upstream
   builds have no confirm step: on a Picco with the loader, such a copy would boot on trial,
@@ -165,8 +169,8 @@ and is committed only with the maintainer's approval.
   must update from **this fork's** releases.
 - **A version scheme for this fork.** `ota_version::isNewerThan()` (`src/network/OtaVersion.h`)
   compares major.minor.patch and only whether a version is a pre-release: `2.1.0-ab.1` and
-  `2.1.0-ab.2` count as equal, and build metadata (`+...`) is ignored. Either the fork uses its
-  own patch numbers, or the comparison is extended.
+  `2.1.0-ab.2` count as equal, and build metadata (`+...`) is ignored. Decided: extend the
+  comparison (step 2, change 9).
 
 ### Step 1: baseline
 
@@ -202,9 +206,12 @@ and is committed only with the maintainer's approval.
    without it. Otherwise an upstream `.bin` installed from the SD card would boot on trial three
    times and roll back without a clear message.
 7. **Wi-Fi path:** on Picco builds, point `latestReleaseUrl` at this fork's releases; download
-   the image to the SD card and use the SD update path (if chosen in step 0); fix the stale
-   comment in `FirmwareFlasher.h`.
-8. Optional: show the running copy (A or B) on the *About* screen.
+   the image to the SD card and use the SD update path; fix the stale comment in
+   `FirmwareFlasher.h`.
+8. **About:** show the running copy (A or B) when the loader is present.
+9. **Version comparison:** extend `ota_version::isNewerThan()` (`src/network/OtaVersion.h`) to
+   order pre-release identifiers per SemVer (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0`), with unit
+   tests. It is shared by all boards, so the change must keep every existing ordering.
 
 ### Step 3: releases on this fork
 
