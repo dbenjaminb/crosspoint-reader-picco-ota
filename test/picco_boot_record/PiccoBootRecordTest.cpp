@@ -166,6 +166,36 @@ TEST(PiccoBootRecord, SlotOfAppDesc) {
   EXPECT_EQ(slotOfAppDesc(0xFFFFFFFF), kNoSlot);
 }
 
+TEST(PiccoBootRecord, WriteAllowed) {
+  // Without the loader nothing is allowed here (ESP-IDF's own check decides).
+  EXPECT_FALSE(writeAllowed(kNoSlot, 0x820000, 0x10000));
+  EXPECT_FALSE(writeAllowed(kNoSlot, 0xF0000, 0x1000));
+  // Running A: copy B and the state sectors.
+  EXPECT_TRUE(writeAllowed(kSlotA, 0x820000, 0x10000));
+  EXPECT_TRUE(writeAllowed(kSlotA, 0x820000, kSlotSize));
+  EXPECT_TRUE(writeAllowed(kSlotA, 0xF30000, 0x10000));  // last 64 KB of B
+  EXPECT_TRUE(writeAllowed(kSlotA, 0xF0000, 0x1000));
+  EXPECT_TRUE(writeAllowed(kSlotA, 0xF1000, 0x1000));
+  EXPECT_TRUE(writeAllowed(kSlotA, 0xF0000, 0x2000));
+  EXPECT_TRUE(writeAllowed(kSlotA, 0xF1000, 96));
+  // Running A: not itself, the loader, the gap after the state sectors, or past B.
+  EXPECT_FALSE(writeAllowed(kSlotA, 0x100000, 0x1000));
+  EXPECT_FALSE(writeAllowed(kSlotA, 0x81F000, 0x2000));  // straddles A/B
+  EXPECT_FALSE(writeAllowed(kSlotA, 0xE0000, 0x1000));
+  EXPECT_FALSE(writeAllowed(kSlotA, 0xEF000, 0x2000));  // straddles loader/state
+  EXPECT_FALSE(writeAllowed(kSlotA, 0xF2000, 0x1000));
+  EXPECT_FALSE(writeAllowed(kSlotA, 0xF1000, 0x2000));   // runs past the state sectors
+  EXPECT_FALSE(writeAllowed(kSlotA, 0xF3F000, 0x2000));  // runs past B
+  EXPECT_FALSE(writeAllowed(kSlotA, 0xF40000, 0x1000));
+  EXPECT_FALSE(writeAllowed(kSlotA, 0x820000, 0));
+  EXPECT_FALSE(writeAllowed(kSlotA, 0xFFFFF000, 0x2000));  // wraps around 32 bits
+  // Running B: copy A and the state sectors, not B.
+  EXPECT_TRUE(writeAllowed(kSlotB, 0x100000, kSlotSize));
+  EXPECT_TRUE(writeAllowed(kSlotB, 0xF0000, 0x1000));
+  EXPECT_FALSE(writeAllowed(kSlotB, 0x820000, 0x1000));
+  EXPECT_FALSE(writeAllowed(kSlotB, 0xE0000, 0x1000));
+}
+
 TEST(PiccoBootRecord, SlotOfAddress) {
   EXPECT_EQ(slotOf(0xE0000), kNoSlot);
   EXPECT_EQ(slotOf(0xF0000), kNoSlot);

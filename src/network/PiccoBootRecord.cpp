@@ -54,6 +54,21 @@ int slotOfAppDesc(uint32_t phys) {
   return kNoSlot;
 }
 
+namespace {
+
+bool within(uint32_t addr, uint32_t size, uint32_t start, uint32_t len) {
+  const uint64_t end = static_cast<uint64_t>(addr) + size;
+  return addr >= start && end <= static_cast<uint64_t>(start) + len;
+}
+
+}  // namespace
+
+bool writeAllowed(int running, uint32_t addr, uint32_t size) {
+  if ((running != kSlotA && running != kSlotB) || size == 0) return false;
+  const int inactive = 1 - running;
+  return within(addr, size, kSlotAddr[inactive], kSlotSize) || within(addr, size, kStateSector[0], 2 * kSectorSize);
+}
+
 BootRecord nextRecord(const BootRecord records[2], int newest) {
   if (newest == 0 || newest == 1) {
     BootRecord r = records[newest];

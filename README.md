@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Design agreed (decisions below); implementation next |
+| CrossPoint changes (below) | This fork | Changes 1 and 3 (loader detection, write permission) implemented, host-tested and built; not yet tested on hardware. The rest: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -75,13 +75,17 @@ as before.
    Picco behaves as today.
 3. **Allow writes to the inactive copy, and nowhere else.** The Arduino core this build uses is
    prebuilt with `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y`: any write inside the running
-   partition (on the Picco, both copies and the boot state) aborts. `custom_sdkconfig` can't
+   partition (on the Picco, the whole `app` slot: the loader, the boot state and both copies)
+   aborts. `custom_sdkconfig` can't
    change that for the Picco, because the custom core rebuild drops the TinyUSB component that
    USB mass storage needs (`platformio.ini`, `[firmware_tuned]`). Instead, the Picco
    environments link with `-Wl,--wrap=esp_partition_main_flash_region_safe`. That function is
    called from `libspi_flash.a` and defined in `libesp_partition.a`, so the wrap takes effect.
-   The wrapper allows a range only if it lies entirely inside the other copy or the two
-   boot-state sectors, and otherwise falls through to the real check, which still aborts.
+   Only when the firmware runs under the loader (copy A or B, by the check in item 1), the
+   wrapper allows a range that lies entirely inside the other copy or the two boot-state
+   sectors; everything else falls through to the real check, which still aborts inside `app`.
+   Without the loader every write goes to the real check unchanged.
+   `scripts/check_picco_wrap.py` fails the build if a Picco environment lacks the link flag.
 4. **Write updates to the inactive copy.** `firmware_flash::flashFromSdPath()`
    (`src/network/FirmwareFlasher.cpp`) gets a Picco branch:
    - destination: the other copy (7.125 MiB), not `esp_ota_get_next_update_partition()`;

@@ -21,7 +21,8 @@ bool readState(BootState& out);
 
 // Seals `rec`, erases the sector that does not hold `current`'s newest record,
 // writes `rec` there and reads it back. Refuses without the loader, because
-// then the boot-state sectors lie inside the running image. On success `current`
+// then the boot-state sectors lie inside the running image. Needs the
+// write-permission wrap in PiccoLoader.cpp (picco* environments). On success `current`
 // is updated to include `rec`, so it can serve the next write.
 bool writeRecord(BootState& current, BootRecord& rec);
 

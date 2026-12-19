@@ -11,12 +11,25 @@
 
 namespace picco_loader {
 
-int runningSlot() {
+namespace {
+
+int findRunningSlot() {
   // The app descriptor sits at a fixed offset from the image start, so its flash
   // address gives the image base (an address elsewhere in the image would not).
   const size_t phys = spi_flash_cache2phys(esp_app_get_description());
   if (phys == SPI_FLASH_CACHE2PHYS_FAIL) return kNoSlot;
   return slotOfAppDesc(static_cast<uint32_t>(phys));
+}
+
+}  // namespace
+
+int runningSlot() {
+  // The running copy cannot change until the next boot. Found once, because the
+  // write-permission wrap asks on every flash erase and write, and the lookup
+  // takes the MMU mutex. Two tasks racing here both store the same value.
+  static int slot = kSlotUnknown;
+  if (slot == kSlotUnknown) slot = findRunningSlot();
+  return slot;
 }
 
 bool isPresent() { return runningSlot() != kNoSlot; }
@@ -69,5 +82,21 @@ bool writeRecord(BootState& current, BootRecord& rec) {
 }
 
 }  // namespace picco_loader
+
+// ESP-IDF's check before every erase or write of the main flash. The prebuilt core
+// has CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y and treats the whole `app`
+// partition (loader, boot state and both copies) as the running image, so any
+// write there aborts. The picco* environments link with
+// -Wl,--wrap=esp_partition_main_flash_region_safe so calls from libspi_flash land
+// here. It runs before the flash cache is disabled, so it may live in flash.
+extern "C" bool __real_esp_partition_main_flash_region_safe(size_t addr, size_t size);
+
+extern "C" bool __wrap_esp_partition_main_flash_region_safe(size_t addr, size_t size) {
+  if (picco_loader::writeAllowed(picco_loader::runningSlot(), static_cast<uint32_t>(addr),
+                                 static_cast<uint32_t>(size))) {
+    return true;
+  }
+  return __real_esp_partition_main_flash_region_safe(addr, size);
+}
 
 #endif  // FREEINK_DEVICE_PICCO

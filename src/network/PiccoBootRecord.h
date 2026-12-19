@@ -22,6 +22,7 @@ inline constexpr uint32_t kAppDescOffset = 0x20;
 inline constexpr int kSlotA = 0;
 inline constexpr int kSlotB = 1;
 inline constexpr int kNoSlot = -1;
+inline constexpr int kSlotUnknown = -2;  // internal: running copy not looked up yet
 
 inline constexpr uint8_t kStateValid = 1;
 inline constexpr uint8_t kStateTrial = 2;
@@ -64,6 +65,12 @@ int slotOf(uint32_t addr);
 // (kSlotAddr + kAppDescOffset), or kNoSlot: a plain install at 0xE0000 gives
 // 0xE0020, so no loader.
 int slotOfAppDesc(uint32_t phys);
+
+// Whether firmware running from copy `running` may erase or write [addr, addr + size):
+// only when it runs under the loader (kSlotA or kSlotB), and only a non-empty range
+// entirely inside the other copy or entirely inside the two boot-state sectors.
+// Everything else stays with ESP-IDF's own check (which aborts inside the app partition).
+bool writeAllowed(int running, uint32_t addr, uint32_t size);
 
 // Base for the next record: the newest valid record with seq + 1, or a fresh
 // VALID record for copy A with seq 1 when `newest` is -1.

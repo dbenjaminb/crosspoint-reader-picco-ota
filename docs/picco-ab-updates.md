@@ -10,7 +10,9 @@ Sources: the loader's [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader
 [PROGRESS.md](https://github.com/dbenjaminb/PiccoLoader/blob/main/PROGRESS.md) and
 `common/boot_state/include/boot_state.h`.
 
-**Status:** design only. No firmware change in this fork yet.
+**Status:** steps 2.1 (boot-state module) and 2.2 (write permission) are implemented,
+host-tested and built for the Picco; nothing calls them yet, and they are not yet tested on
+hardware. Steps 2.3 onwards are design only.
 
 ## Flash layout with the loader
 
@@ -123,6 +125,15 @@ Checked on this fork's `picco` environment:
 - The same sdkconfig has `CONFIG_APP_ROLLBACK_ENABLE=y`. Start-up code may mark the running
   OTA entry valid in otadata. The loader never reads otadata, so this is harmless.
 
+**After any core or platform update**, check that the wrap still takes effect: `--wrap` only
+redirects calls between object files, so a core that merged or inlined the caller and the check
+would bypass it without a build error. After `pio run -e picco`:
+`xtensa-esp32s3-elf-objdump -d --disassemble=main_flash_region_protected .pio/build/picco/firmware.elf`
+must show a call to `__wrap_esp_partition_main_flash_region_safe`. Also re-check that ESP-IDF
+still calls the region check before it disables the flash cache (`CHECK_WRITE_ADDRESS` in
+`esp_flash_api.c`), since the wrapper lives in flash. `scripts/check_picco_wrap.py` stops the
+build when a Picco environment lacks the link flag.
+
 The loader's own test app proves the write path works when the check allows it
 (`CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y` there): phase 4 passed 9/9, including a 5.25 MB
 image and 20 updates in a row, and phase 5 passed 190 power cuts.
@@ -198,8 +209,13 @@ reasons the last decisions were needed.
    writes to the other sector with a read-back check. A range check would not do: a plain image
    at 0xE0000 reaches well into copy A's range.
 2. **Write permission:** the `-Wl,--wrap=esp_partition_main_flash_region_safe` link flag in the
-   `picco*` environments, and the wrapper. It allows only the inactive copy and the two
-   boot-state sectors; everything else still aborts.
+   `picco*` environments, and the wrapper (`src/network/PiccoLoader.cpp`). The rule is the pure
+   `writeAllowed()` in `PiccoBootRecord` (host-tested): only when running under the loader
+   (`runningSlot()`, change 1's exact-base check), and only a non-empty range entirely inside the
+   inactive copy or entirely inside the two boot-state sectors. Everything else goes to ESP-IDF's
+   own check and still aborts inside `app`. ESP-IDF calls the check at the start of
+   `esp_flash_erase_region`/`esp_flash_write`, before the flash cache is disabled, so the
+   wrapper lives in flash.
 3. **SD update path:** a Picco branch in `firmware_flash::flashFromSdPath()`: write the
    inactive copy (size limit 7.125 MiB); read it back and check its SHA-256; write the TRIAL
    record and restart instead of switching otadata.
@@ -267,7 +283,7 @@ Checks that apply to these changes:
 | Change | Check |
 |---|---|
 | Loader detection | Plain install (no loader): no update actions on the Picco, as today. With the loader: they appear, from copy A and from copy B. Detection depends only on where the running image starts: with the loader, a blank or corrupted record area still counts as present (the loader boots copy A). |
-| Write permission (wrap) | A write to the inactive copy succeeds; a write to the running copy, the loader or outside `app` still aborts (as the loader test app's guard test does). |
+| Write permission (wrap) | Under the loader, running A: erasing and writing the state sector 0xF1000 (96 bytes, read back) and a 64 KB block at 0x820000 succeed; erasing 0x100000 (the running copy) aborts with ESP-IDF's unsafe-write message, before anything is erased. Running B: the mirror image (0x100000 allowed, 0x820000 aborts). The loader area (0xE0000), the gap at 0xF2000 and the bootloader and partition table still abort too. Plain install at 0xE0000: `writeRecord` refuses and a direct erase at 0xF0000 aborts, as on stock firmware. Writes outside `app` behave as before: NVS settings save, the font cache rebuild (spiffs) and the otadata write still work. Optional: 1,000 calls of the wrapper take a few µs each. |
 | SD update | Update from copy A to B, then back to A. A truncated, wrong-board or corrupted file is refused before anything is written. |
 | Read-back check | Corrupt the written copy before the check (debug build): no TRIAL record is written, the device keeps running the old copy. |
 | Trial and confirm | After an update the new copy boots on trial and confirms; the About screen version changes. A build that crashes at start-up rolls back after three boots. |
