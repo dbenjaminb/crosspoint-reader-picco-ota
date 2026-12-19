@@ -188,10 +188,15 @@ reasons the last decisions were needed.
 
 ### Step 2: firmware changes (one commit each)
 
-1. **Boot-state module** (`src/network/PiccoLoader.{h,cpp}`, Picco builds only): the record
-   layout and CRC with `static_assert`s matching the loader's `boot_state.h`; read both sectors
-   and pick the newest valid record; write to the older sector and read it back; detect the
-   loader; find the running copy.
+1. **Boot-state module** (Picco builds only): `src/network/PiccoBootRecord.{h,cpp}` holds the
+   record rules with no SDK calls, so host tests (`test/picco_boot_record`) run them against
+   records made by the loader repository's `mkstate.py`: layout and CRC with `static_assert`s
+   matching the loader's `boot_state.h`, picking the newest valid record, the next record and
+   its sector. `src/network/PiccoLoader.{h,cpp}` reads both sectors, finds the running copy
+   from the flash address of the app descriptor (image start + 0x20: exactly 0x100020 is A,
+   0x820020 is B, anything else, such as 0xE0020 for a plain install, means no loader), and
+   writes to the other sector with a read-back check. A range check would not do: a plain image
+   at 0xE0000 reaches well into copy A's range.
 2. **Write permission:** the `-Wl,--wrap=esp_partition_main_flash_region_safe` link flag in the
    `picco*` environments, and the wrapper. It allows only the inactive copy and the two
    boot-state sectors; everything else still aborts.
@@ -261,7 +266,7 @@ Checks that apply to these changes:
 
 | Change | Check |
 |---|---|
-| Loader detection | Plain install (no loader): no update actions on the Picco, as today. With the loader: they appear. A blank or corrupted record area counts as "no loader". |
+| Loader detection | Plain install (no loader): no update actions on the Picco, as today. With the loader: they appear, from copy A and from copy B. Detection depends only on where the running image starts: with the loader, a blank or corrupted record area still counts as present (the loader boots copy A). |
 | Write permission (wrap) | A write to the inactive copy succeeds; a write to the running copy, the loader or outside `app` still aborts (as the loader test app's guard test does). |
 | SD update | Update from copy A to B, then back to A. A truncated, wrong-board or corrupted file is refused before anything is written. |
 | Read-back check | Corrupt the written copy before the check (debug build): no TRIAL record is written, the device keeps running the old copy. |

@@ -62,11 +62,14 @@ results are in the loader repository:
 All of these apply to Picco builds only (`FREEINK_DEVICE_PICCO`). Other boards compile exactly
 as before.
 
-1. **Detect the loader.** A new Picco-only module (`src/network/PiccoLoader.{h,cpp}`) reads the
-   two boot-state records at 0xF0000/0xF1000 (magic and CRC-32, same layout as the loader's
-   `common/boot_state/boot_state.h`, pinned with `static_assert`s), and checks that the running
-   code sits in copy A or copy B. Both must hold. When CrossPoint is installed the normal way,
-   0xF0000 is inside its own image, and the CRC check keeps that from looking like a record.
+1. **Detect the loader.** A new Picco-only module finds where the running image starts: its app
+   descriptor sits 0x20 bytes into the image, so its flash address is 0x100020 for copy A,
+   0x820020 for copy B, and 0xE0020 for a normal install (no loader). Only an image that starts
+   exactly at copy A or B counts as running under the loader; no boot-state record is needed for
+   that (with none, the loader boots copy A). `src/network/PiccoBootRecord.{h,cpp}` holds the
+   record rules (magic and CRC-32 at 0xF0000/0xF1000, same layout as the loader's
+   `common/boot_state/boot_state.h`, pinned with `static_assert`s; host-tested), and
+   `src/network/PiccoLoader.{h,cpp}` the flash access.
 2. **Show the update actions** on the Picco when the loader is present: change the
    `!BoardConfig::isPicco()` condition at `SettingsActivity.cpp:211`. Without the loader the
    Picco behaves as today.
