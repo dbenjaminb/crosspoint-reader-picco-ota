@@ -7,7 +7,7 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 > [!IMPORTANT]
 > **This is a fork: A/B firmware updates for the Boox Picco.** Experimental: the changes are
 > released (latest [`2.1.0-ab.3`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.3)) and installed on one Picco, where reading, sleep and
-> wake, and an SD card update work. Wi-Fi updates and the rollback of a broken build are not
+> wake, an SD card update and a Wi-Fi update work. The rollback of a broken build is not
 > tested yet. Install steps: [loader README, section 8.2](https://github.com/dbenjaminb/PiccoLoader#82-boox-picco-only-after-the-dev-board-phases-pass). The rest of this README is
 > upstream's, unchanged.
 
@@ -65,10 +65,10 @@ test results are in the loader repository
 |---|---|---|
 | Loader written; phases 0–4 (emulator, hand-over behind Boox's bootloader, 200 deep-sleep wakes, rollback, updates written by the running copy) | Loader repo | Pass |
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
-| CrossPoint changes 1–9 | This fork | Implemented, reviewed, built; host-tested where testable. On the Picco: install and SD update work |
+| CrossPoint changes 1–9 | This fork | Implemented, reviewed, built; host-tested where testable. On the Picco: install, SD update and Wi-Fi update work |
 | Releases: [`2.1.0-ab.1`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.1), latest [`2.1.0-ab.3`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.3) (same code, for the Wi-Fi update test; `ab.2` was a local test build) | This fork | Published (experimental) |
 | Phase 6a: this fork's image behind the loader, on an ESP32-S3 dev board (no SD card): hand-over, start-up, sleep | Loader repo | Pass (2026-12-20) |
-| Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | In progress: install, reading, sleep/wake, SD update pass (2026-12-20) |
+| Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | In progress: install, reading, sleep/wake, SD update (A to B) and Wi-Fi update to `2.1.0-ab.3` (B to A) pass (2026-12-20); broken-build rollback, 50 sleep/wake cycles and wake time to do |
 
 ### Installing
 
