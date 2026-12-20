@@ -6,7 +6,6 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
-#include <esp_ota_ops.h>
 
 #include "MappedInputManager.h"
 #include "activities/home/FileBrowserActivity.h"
@@ -67,6 +66,15 @@ void SdFirmwareUpdateActivity::onPickerResult(const ActivityResult& result) {
 }
 
 bool SdFirmwareUpdateActivity::validateFirmware() {
+  // Refuse before the long validation pass when the device cannot take an update
+  // right now (Picco under the A/B loader: the running copy is still on trial).
+  const auto pr = firmware_flash::preflight();
+  if (pr != firmware_flash::Result::OK) {
+    LOG_ERR("FW", "update not possible now: %s", firmware_flash::resultName(pr));
+    errorMessage = tr(STR_FIRMWARE_RESTART_FIRST);
+    return false;
+  }
+
   HalFile file;
   if (!Storage.openFileForRead("FW", firmwarePath.c_str(), file) || !file) {
     errorMessage = tr(STR_FIRMWARE_FILE_OPEN_FAILED);
@@ -75,17 +83,14 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
   firmwareSize = file.fileSize();
   file.close();
 
-  // Resolve the next-update partition directly via the OTA API. Previously this
-  // probed via Update.begin(firmwareSize)/Update.abort() to learn the partition
-  // size, which had the side effect of erasing partition state and was wasted
-  // work since we only need the size bound for validation here.
-  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
-  if (!dest) {
-    LOG_ERR("FW", "no next-update partition available");
+  // Where the image goes and how large it may be: the next OTA app partition, or
+  // on a Picco under the A/B loader the inactive copy (firmware_flash decides).
+  const size_t partitionLimit = firmware_flash::updateSizeLimit();
+  if (partitionLimit == 0) {
+    LOG_ERR("FW", "no update destination available");
     errorMessage = tr(STR_INVALID_FIRMWARE);
     return false;
   }
-  const size_t partitionLimit = dest->size;
   if (firmwareSize > partitionLimit) {
     LOG_ERR("FW", "firmware (%u bytes) exceeds partition (%u bytes)", static_cast<unsigned>(firmwareSize),
             static_cast<unsigned>(partitionLimit));
@@ -173,9 +178,15 @@ void SdFirmwareUpdateActivity::performUpdate() {
     // BAD_CHIP / WRONG_BOARD here is the TOCTOU re-validation catching a
     // wrong-device image the pre-confirmation pass missed (e.g. the SD card
     // was swapped).
-    errorMessage = result == firmware_flash::Result::BAD_CHIP || result == firmware_flash::Result::WRONG_BOARD
-                       ? tr(STR_FIRMWARE_WRONG_DEVICE)
-                       : tr(STR_FIRMWARE_WRITE_FAILED);
+    // BOOT_STATE_FAIL (Picco under the A/B loader): the boot state could not be
+    // read or written, or the running copy is on trial; a restart settles it.
+    if (result == firmware_flash::Result::BAD_CHIP || result == firmware_flash::Result::WRONG_BOARD) {
+      errorMessage = tr(STR_FIRMWARE_WRONG_DEVICE);
+    } else if (result == firmware_flash::Result::BOOT_STATE_FAIL) {
+      errorMessage = tr(STR_FIRMWARE_RESTART_FIRST);
+    } else {
+      errorMessage = tr(STR_FIRMWARE_WRITE_FAILED);
+    }
     RenderLock lock(*this);
     state = State::FAILED;
     requestUpdate();

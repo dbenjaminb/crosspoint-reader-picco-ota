@@ -58,6 +58,9 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
+#if FREEINK_DEVICE_PICCO
+#include "network/PiccoLoader.h"
+#endif
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
@@ -157,6 +160,15 @@ enum class BootResume : uint8_t {
   Silent,          // heap-defrag ESP.restart() (RTC flag; lost on power loss)
   SplashlessWake,  // wake from deep sleep with the splash suppressed by the SD flag
 };
+
+#if FREEINK_DEVICE_PICCO
+// A/B loader: whether this copy, on trial, still has to confirm itself.
+// Due: set by setup() on a trial boot that does not follow a panic; loop()
+// confirms once the first real screen has painted. Failed: that confirm failed;
+// enterDeepSleep() retries. A copy that never painted a screen is not confirmed.
+enum class PiccoConfirm : uint8_t { None, Due, Failed };
+static PiccoConfirm piccoConfirm = PiccoConfirm::None;
+#endif
 
 // Latched true once enterDeepSleep() commits to sleeping, before it tears down
 // the current activity. WiFi activities call silentRestart() in onExit() to
@@ -638,6 +650,16 @@ void enterDeepSleep(bool fromTimeout = false) {
   }
 
 #if FREEINK_DEVICE_PICCO
+  // Retry a confirm that failed after the first screen (each wake is a reset, so
+  // the loader would otherwise count a try per sleep). After the radios are off
+  // and the sleep screen is up, so the flash erase stalls nothing.
+  if (piccoConfirm == PiccoConfirm::Failed) {
+    if (picco_loader::confirm()) {
+      piccoConfirm = PiccoConfirm::None;
+    } else {
+      LOG_ERR("PLDR", "confirm before sleep failed");
+    }
+  }
   const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
 #else
   const bool wakeOnHeldButton = false;
@@ -754,7 +776,9 @@ void setup() {
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                      : MappedInputManager::Button::Up;
-  // The Picco has no second app slot to flash into (partitions_picco.csv).
+  // Off on the Picco: its stock layout has no second app slot (partitions_picco.csv),
+  // and under the A/B loader the loader's rollback covers a bad copy; the SD update
+  // is in Settings there.
   const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
                                     !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
 
@@ -987,6 +1011,18 @@ void setup() {
     delay(10);
     gpio.update();
   }
+
+#if FREEINK_DEVICE_PICCO
+  // A/B loader: a trial copy confirms itself once its first real screen is on the
+  // panel (loop()), unless this boot follows a panic: that copy must use up its
+  // tries and roll back. Normal boots pay one read of the two records. On a splash
+  // boot the routed screen only opens in the first loop(); on a splashless wake
+  // it is open now, so wait for its paint here (a silent resume already did).
+  if (!rebootedFromPanic && picco_loader::trialPending()) {
+    piccoConfirm = PiccoConfirm::Due;
+    if (resume == BootResume::SplashlessWake) activityManager.requestUpdateAndWait();
+  }
+#endif
 
   mappedInputManager.beginPowerInput(!isSilentReboot || suppressRestartPower, mappedInputManager.isPowerHeld());
   allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
@@ -1325,6 +1361,15 @@ void loop() {
   const unsigned long activityStartTime = millis();
   activityManager.loop();
   const unsigned long activityDuration = millis() - activityStartTime;
+#if FREEINK_DEVICE_PICCO
+  // Confirm a trial copy once its first real screen has painted and no render is
+  // running. A render requested in this pass may still be waiting to start; the
+  // erase then delays it once (~45 ms), without interrupting a refresh.
+  if (piccoConfirm == PiccoConfirm::Due && activityManager.isScreenPainted()) {
+    piccoConfirm = picco_loader::confirm() ? PiccoConfirm::None : PiccoConfirm::Failed;
+    if (piccoConfirm == PiccoConfirm::Failed) LOG_ERR("PLDR", "confirm after first screen failed");
+  }
+#endif
   // Time blocked in the activity (e.g. a synchronous download) is not idle
   // time, so it is not counted toward auto-sleep.
   lastActivityTime += activityDuration;

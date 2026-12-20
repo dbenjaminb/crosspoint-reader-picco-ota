@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Design agreed (decisions below); implementation next |
+| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4 and 6 (loader detection, SD update action, write permission, SD update path, confirm) implemented and built, host-tested where testable (item 2 built only); not yet tested on hardware. The rest: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -62,33 +62,46 @@ results are in the loader repository:
 All of these apply to Picco builds only (`FREEINK_DEVICE_PICCO`). Other boards compile exactly
 as before.
 
-1. **Detect the loader.** A new Picco-only module (`src/network/PiccoLoader.{h,cpp}`) reads the
-   two boot-state records at 0xF0000/0xF1000 (magic and CRC-32, same layout as the loader's
-   `common/boot_state/boot_state.h`, pinned with `static_assert`s), and checks that the running
-   code sits in copy A or copy B. Both must hold. When CrossPoint is installed the normal way,
-   0xF0000 is inside its own image, and the CRC check keeps that from looking like a record.
+1. **Detect the loader.** A new Picco-only module finds where the running image starts: its app
+   descriptor sits 0x20 bytes into the image, so its flash address is 0x100020 for copy A,
+   0x820020 for copy B, and 0xE0020 for a normal install (no loader). Only an image that starts
+   exactly at copy A or B counts as running under the loader; no boot-state record is needed for
+   that (with none, the loader boots copy A). `src/network/PiccoBootRecord.{h,cpp}` holds the
+   record rules (magic and CRC-32 at 0xF0000/0xF1000, same layout as the loader's
+   `common/boot_state/boot_state.h`, pinned with `static_assert`s; host-tested), and
+   `src/network/PiccoLoader.{h,cpp}` the flash access.
 2. **Show the update actions** on the Picco when the loader is present: change the
    `!BoardConfig::isPicco()` condition at `SettingsActivity.cpp:211`. Without the loader the
-   Picco behaves as today.
+   Picco behaves as today. Implemented for *SD firmware update*
+   (`firmware_flash::sdUpdateAvailable()`); *Check for updates* follows with the Wi-Fi path
+   (item 5). Until item 9, an SD file from an upstream build installs, never confirms and goes
+   back to the previous copy after three boots.
 3. **Allow writes to the inactive copy, and nowhere else.** The Arduino core this build uses is
    prebuilt with `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y`: any write inside the running
-   partition (on the Picco, both copies and the boot state) aborts. `custom_sdkconfig` can't
+   partition (on the Picco, the whole `app` slot: the loader, the boot state and both copies)
+   aborts. `custom_sdkconfig` can't
    change that for the Picco, because the custom core rebuild drops the TinyUSB component that
    USB mass storage needs (`platformio.ini`, `[firmware_tuned]`). Instead, the Picco
    environments link with `-Wl,--wrap=esp_partition_main_flash_region_safe`. That function is
    called from `libspi_flash.a` and defined in `libesp_partition.a`, so the wrap takes effect.
-   The wrapper allows a range only if it lies entirely inside the other copy or the two
-   boot-state sectors, and otherwise falls through to the real check, which still aborts.
+   Only when the firmware runs under the loader (copy A or B, by the check in item 1), the
+   wrapper allows a range that lies entirely inside the other copy or the two boot-state
+   sectors; everything else falls through to the real check, which still aborts inside `app`.
+   Without the loader every write goes to the real check unchanged.
+   `scripts/check_picco_wrap.py` fails the build if a Picco environment lacks the link flag.
 4. **Write updates to the inactive copy.** `firmware_flash::flashFromSdPath()`
-   (`src/network/FirmwareFlasher.cpp`) gets a Picco branch:
+   (`src/network/FirmwareFlasher.cpp`) has a Picco branch, used under the loader. It refuses to
+   start while the running copy is itself still on trial (its fallback is the copy an update
+   overwrites). Then:
    - destination: the other copy (7.125 MiB), not `esp_ota_get_next_update_partition()`;
    - the existing file check (`validateImageFile()`: header, segments, checksum, SHA-256 trailer,
-     board tag) runs first, with the copy's size as the limit;
+     board tag) runs first, with the copy's size as the limit; under the loader it also requires
+     the appended SHA-256, which the loader checks before it boots a copy;
    - erase and write stay interleaved per 64 KB, so only the blocks the image needs are erased;
-   - new: read the written copy back **from flash** and compare its SHA-256 with the image's
-     appended hash;
+   - new: read the written copy back **from flash** and check that the SHA-256 of its body
+     equals the image's appended hash stored after it (the loader's own check);
    - then write a `TRIAL` record (active = new copy, fallback = running copy, the image's length
-     and hash) instead of switching otadata, and restart.
+     and hash) instead of switching otadata; the caller restarts.
 5. **Wi-Fi updates go through the same path.** `OtaUpdater::installUpdate()` streams into
    `esp_ota_begin()`, which can't work on the Picco (its only OTA partition is the running one).
    On the Picco it would instead download the image to the SD card
@@ -98,11 +111,12 @@ as before.
    Picco builds must also fetch **this fork's** releases: `OtaUpdater.cpp:23` points at
    upstream's, and an upstream build has no confirm step, so it would roll back after three
    boots every time.
-6. **Confirm the new copy.** At the end of `setup()`, once the first screen is shown, a trial
-   copy writes its `VALID` record. Not after a crash (`rebootedFromPanic`), so a build that
-   crashes at start-up still rolls back. `enterDeepSleep()` also confirms if the copy is still on
-   trial: otherwise every wake uses up a try and runs a full SHA-256, and three sleeps would roll
-   the update back.
+6. **Confirm the new copy.** Once the first real screen (Home or the reader) has painted, a
+   trial copy writes its `VALID` record. Not after a crash (`rebootedFromPanic`), so a build that
+   crashes at start-up or while opening Home still rolls back. If that write fails,
+   `enterDeepSleep()` retries it: otherwise every wake uses up a try and runs a full SHA-256, and
+   three sleeps would roll the update back. Implemented as `picco_loader::confirm()`, which does
+   nothing unless the newest record is a trial of the running copy.
 7. **Audit for "my image starts at the partition start".** Found so far:
    - `firmware_flash::runningPartitionChipId()` reads the chip id from the start of `app`, which
      is the loader's header. The loader is an ESP32-S3 image too, so the id matches.

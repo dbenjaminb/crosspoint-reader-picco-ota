@@ -1,6 +1,7 @@
 #include "FirmwareFlasher.h"
 
 #include <Arduino.h>
+#include <BoardConfig.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <esp_ota_ops.h>
@@ -14,6 +15,11 @@
 
 #include "FirmwareBoardTag.h"
 #include "OtaBootSwitch.h"
+#if FREEINK_DEVICE_PICCO
+#include <esp_flash.h>
+
+#include "PiccoLoader.h"
+#endif
 
 namespace firmware_flash {
 
@@ -65,8 +71,39 @@ const char* resultName(Result r) {
       return "WRITE_FAIL";
     case Result::OTADATA_FAIL:
       return "OTADATA_FAIL";
+    case Result::NO_HASH:
+      return "NO_HASH";
+    case Result::VERIFY_FAIL:
+      return "VERIFY_FAIL";
+    case Result::BOOT_STATE_FAIL:
+      return "BOOT_STATE_FAIL";
   }
   return "?";
+}
+
+bool sdUpdateAvailable() {
+#if FREEINK_DEVICE_PICCO
+  if (BoardConfig::isPicco()) return picco_loader::isPresent();
+#endif
+  return !BoardConfig::isPicco();
+}
+
+Result preflight() {
+#if FREEINK_DEVICE_PICCO
+  if (picco_loader::isPresent()) {
+    picco_loader::BootState state;
+    if (!picco_loader::canStartTrial(state)) return Result::BOOT_STATE_FAIL;
+  }
+#endif
+  return Result::OK;
+}
+
+size_t updateSizeLimit() {
+#if FREEINK_DEVICE_PICCO
+  if (picco_loader::isPresent()) return picco_loader::kSlotSize;
+#endif
+  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+  return dest ? dest->size : 0;
 }
 
 uint16_t runningPartitionChipId() {
@@ -153,6 +190,13 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
   }
   const uint8_t segCount = header[1];
   const bool hashAppended = header[23] != 0;
+#if FREEINK_DEVICE_PICCO
+  if (!hashAppended && picco_loader::isPresent()) {
+    LOG_ERR("FLASH", "validate: no appended SHA-256 (the A/B loader needs it)");
+    file.close();
+    return Result::NO_HASH;
+  }
+#endif
 
   auto buf = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[CHUNK]);
   if (!buf) {
@@ -272,7 +316,131 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
   return Result::OK;
 }
 
+#if FREEINK_DEVICE_PICCO
+namespace {
+
+// SHA-256 of the first `len` bytes of flash from `addr`, read back over SPI (not
+// through the cache, which may hold stale data for the freshly written range).
+bool hashFlash(uint32_t addr, size_t len, uint8_t* buf, uint8_t out[SHA_TRAILER]) {
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, /*is224=*/0);
+  bool ok = true;
+  for (size_t pos = 0; pos < len;) {
+    const size_t want = std::min<size_t>(CHUNK, len - pos);
+    if (esp_flash_read(nullptr, buf, addr + pos, want) != ESP_OK) {
+      ok = false;
+      break;
+    }
+    mbedtls_sha256_update(&sha, buf, want);
+    pos += want;
+    if ((pos & (BLK - 1)) == 0) delay(1);
+  }
+  if (ok) mbedtls_sha256_finish(&sha, out);
+  mbedtls_sha256_free(&sha);
+  return ok;
+}
+
+// Picco under the A/B loader: write the inactive copy, check it, then hand the
+// next boot to it on trial. Nothing that decides the next boot changes until the
+// copy has read back correctly: a failure before the record write leaves the
+// running copy in charge.
+Result flashInactiveCopy(const char* sdPath, ProgressCb onProgress, void* ctx, bool alreadyValidated) {
+  const int running = picco_loader::runningSlot();
+  const int target = 1 - running;
+  const uint32_t base = picco_loader::kSlotAddr[target];
+
+  // Before anything is erased: the boot state must be readable, and the running
+  // copy must not itself be on trial (its record's fallback is the copy we would
+  // overwrite).
+  picco_loader::BootState state;
+  if (!picco_loader::canStartTrial(state)) return Result::BOOT_STATE_FAIL;
+
+  if (!alreadyValidated) {
+    const Result validateRes = validateImageFile(sdPath, picco_loader::kSlotSize);
+    if (validateRes != Result::OK) {
+      LOG_ERR("FLASH", "image validation failed: %s", resultName(validateRes));
+      return validateRes;
+    }
+  }
+
+  HalFile file;
+  if (!Storage.openFileForRead("FLASH", sdPath, file) || !file) {
+    LOG_ERR("FLASH", "open failed: %s", sdPath);
+    return Result::OPEN_FAIL;
+  }
+  const size_t imageSize = file.fileSize();
+  if (imageSize < MIN_FIRMWARE_SIZE || imageSize > picco_loader::kSlotSize) {
+    LOG_ERR("FLASH", "size %u outside a copy", static_cast<unsigned>(imageSize));
+    file.close();
+    return imageSize < MIN_FIRMWARE_SIZE ? Result::TOO_SMALL : Result::TOO_LARGE;
+  }
+  LOG_INF("FLASH", "src=%s size=%u -> copy %c @0x%x (running %c)", sdPath, static_cast<unsigned>(imageSize),
+          'A' + target, static_cast<unsigned>(base), 'A' + running);
+
+  auto buffer = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[CHUNK]);
+  if (!buffer) {
+    LOG_ERR("FLASH", "OOM");
+    file.close();
+    return Result::OOM;
+  }
+
+  size_t streamPos = 0;
+  size_t erasedUpto = 0;
+  while (streamPos < imageSize) {
+    if (streamPos >= erasedUpto) {
+      const size_t eraseLen = std::min<size_t>(BLK, picco_loader::kSlotSize - streamPos);
+      if (esp_flash_erase_region(nullptr, base + streamPos, eraseLen) != ESP_OK) {
+        LOG_ERR("FLASH", "erase @0x%x (len=%u) failed", static_cast<unsigned>(base + streamPos),
+                static_cast<unsigned>(eraseLen));
+        file.close();
+        return Result::ERASE_FAIL;
+      }
+      erasedUpto = streamPos + eraseLen;
+    }
+    const size_t want = std::min<size_t>(CHUNK, imageSize - streamPos);
+    const int read = file.read(buffer.get(), want);
+    if (read <= 0 || static_cast<size_t>(read) != want) {
+      LOG_ERR("FLASH", "read @%u: got=%d want=%u", static_cast<unsigned>(streamPos), read, static_cast<unsigned>(want));
+      file.close();
+      return Result::READ_FAIL;
+    }
+    if (esp_flash_write(nullptr, buffer.get(), base + streamPos, want) != ESP_OK) {
+      LOG_ERR("FLASH", "write @0x%x failed", static_cast<unsigned>(base + streamPos));
+      file.close();
+      return Result::WRITE_FAIL;
+    }
+    streamPos += want;
+    if (onProgress) onProgress(streamPos, imageSize, ctx);
+    delay(1);
+  }
+  file.close();
+
+  // Read the copy back from flash: the SHA-256 of its body must equal the hash
+  // stored after it (the image's appended hash), which is the loader's own check
+  // before it boots a copy. A bad write to either part makes them differ.
+  uint8_t digest[SHA_TRAILER];
+  uint8_t trailer[SHA_TRAILER];
+  if (!hashFlash(base, imageSize - SHA_TRAILER, buffer.get(), digest) ||
+      esp_flash_read(nullptr, trailer, base + imageSize - SHA_TRAILER, SHA_TRAILER) != ESP_OK ||
+      std::memcmp(digest, trailer, SHA_TRAILER) != 0) {
+    LOG_ERR("FLASH", "copy %c does not read back with the image's SHA-256; not switching", 'A' + target);
+    return Result::VERIFY_FAIL;
+  }
+
+  if (!picco_loader::startTrial(state, static_cast<uint32_t>(imageSize), trailer)) return Result::BOOT_STATE_FAIL;
+  LOG_INF("FLASH", "copy %c written and verified; it boots on trial after restart", 'A' + target);
+  return Result::OK;
+}
+
+}  // namespace
+#endif  // FREEINK_DEVICE_PICCO
+
 Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, bool alreadyValidated) {
+#if FREEINK_DEVICE_PICCO
+  if (picco_loader::isPresent()) return flashInactiveCopy(sdPath, onProgress, ctx, alreadyValidated);
+#endif
+
   // Resolve destination first so we can size-check during validation. The full image-integrity
   // pass below verifies header, segment table, XOR checksum and SHA256 trailer end-to-end before
   // we touch otadata, so a truncated/corrupted .bin can never become the next boot target.

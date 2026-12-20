@@ -10,7 +10,10 @@ Sources: the loader's [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader
 [PROGRESS.md](https://github.com/dbenjaminb/PiccoLoader/blob/main/PROGRESS.md) and
 `common/boot_state/include/boot_state.h`.
 
-**Status:** design only. No firmware change in this fork yet.
+**Status:** steps 2.1 (boot-state module), 2.2 (write permission), 2.3 (SD update path),
+2.4 (confirm) are implemented, host-tested where testable and built for the Picco; 2.5 (SD
+update action shown under the loader) is implemented and built. Nothing is tested on hardware
+yet. Steps 2.6 onwards are design only.
 
 ## Flash layout with the loader
 
@@ -123,6 +126,15 @@ Checked on this fork's `picco` environment:
 - The same sdkconfig has `CONFIG_APP_ROLLBACK_ENABLE=y`. Start-up code may mark the running
   OTA entry valid in otadata. The loader never reads otadata, so this is harmless.
 
+**After any core or platform update**, check that the wrap still takes effect: `--wrap` only
+redirects calls between object files, so a core that merged or inlined the caller and the check
+would bypass it without a build error. After `pio run -e picco`:
+`xtensa-esp32s3-elf-objdump -d --disassemble=main_flash_region_protected .pio/build/picco/firmware.elf`
+must show a call to `__wrap_esp_partition_main_flash_region_safe`. Also re-check that ESP-IDF
+still calls the region check before it disables the flash cache (`CHECK_WRITE_ADDRESS` in
+`esp_flash_api.c`), since the wrapper lives in flash. `scripts/check_picco_wrap.py` stops the
+build when a Picco environment lacks the link flag.
+
 The loader's own test app proves the write path works when the check allows it
 (`CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y` there): phase 4 passed 9/9, including a 5.25 MB
 image and 20 updates in a row, and phase 5 passed 190 power cuts.
@@ -131,17 +143,19 @@ image and 20 updates in a row, and phase 5 passed 190 power cuts.
 
 | Place | Today | With the loader |
 |---|---|---|
-| `src/activities/settings/SettingsActivity.cpp:211` | Hides *Check for updates* and *SD firmware update* on the Picco | Show them when the loader is present |
-| `src/network/FirmwareFlasher.cpp` `flashFromSdPath()` | Writes `esp_ota_get_next_update_partition()` with `esp_partition_erase_range/write`, then `ota_boot::switchTo()` (otadata) | Picco: write the inactive copy, read it back, write a TRIAL record |
-| `src/network/FirmwareFlasher.cpp` `validateImageFile()` | Checks the file; size limit = destination partition | Size limit = 7.125 MiB on the Picco |
+| `src/activities/settings/SettingsActivity.cpp:211` | Hides *Check for updates* and *SD firmware update* on the Picco | *SD firmware update* where `firmware_flash::sdUpdateAvailable()` (the Picco: only under the loader) (change 5, done); *Check for updates* with the Wi-Fi path (change 7) |
+| `src/network/FirmwareFlasher.cpp` `flashFromSdPath()` | Writes `esp_ota_get_next_update_partition()` with `esp_partition_erase_range/write`, then `ota_boot::switchTo()` (otadata) | Picco: write the inactive copy, read it back, write a TRIAL record (change 3, done) |
+| `src/network/FirmwareFlasher.cpp` `validateImageFile()` | Checks the file; size limit = destination partition | Size limit = 7.125 MiB on the Picco; under the loader the appended SHA-256 is required (change 3, done) |
+| `src/activities/settings/SdFirmwareUpdateActivity.cpp` `validateFirmware()` | Size limit from `esp_ota_get_next_update_partition()` (none on the Picco) | `firmware_flash::updateSizeLimit()`: the copy's size under the loader (change 3, done); `firmware_flash::preflight()` first: refuses while the running copy is on trial, before the long check, with "Restart the device, then try again" (change 5, done) |
 | `src/network/OtaUpdater.cpp` `installUpdate()` | Streams into `esp_ota_begin/write/end`, `esp_ota_set_boot_partition()` | Picco: download to the SD card, then `flashFromSdPath()` (proposed) |
 | `src/network/FirmwareFlasher.h` | Comment says Wi-Fi updates go through an SD file first | Stale today; true after the change above |
 | `src/network/OtaUpdater.cpp:23` `latestReleaseUrl` | Upstream's latest release, asset `crosspoint-<version>-picco.bin` | This fork's releases on Picco builds (upstream builds can't confirm) |
 | `src/network/OtaVersion.h` `isNewerThan()` | Compares major.minor.patch and pre-release vs stable only | Must order this fork's versions (scheme to choose) |
 | `src/network/FirmwareBoardTag.*` | Board tag embedded in the image and checked before flashing | Model for an "A/B-capable" marker that the Picco updater requires |
-| `src/main.cpp` end of `setup()` (~line 940) | Picks the first screen; `rebootedFromPanic` shows the crash report | Confirm a trial copy after the first screen, not after a panic |
-| `src/main.cpp:593` `enterDeepSleep()` | The only deep-sleep path | Confirm a trial copy before sleeping |
+| `src/main.cpp` end of `setup()` (~line 940) | Picks the first screen; `rebootedFromPanic` shows the crash report | Confirm a trial copy after the first screen, not after a panic (change 4, done: `loop()`) |
+| `src/main.cpp:593` `enterDeepSleep()` | The only deep-sleep path | Retry a failed confirm before sleeping (change 4, done) |
 | `src/main.cpp:758` | SDK recovery hatch (`RecoveryBoot`, switches otadata) off on the Picco | Must stay off |
+| `src/main.cpp:779-781` `recoveryFirmwareMode` | Button held at power-on opens the SD firmware picker; off on the Picco | Stays off: the loader's rollback covers a bad copy, and the SD update is in Settings |
 | `src/network/FirmwareFlasher.cpp` `runningPartitionChipId()` | Reads the chip id at the start of `app` | That is the loader's header; same chip id (ESP32-S3), so no change |
 | `scripts/app_only_upload.py` | USB upload writes at 0xE0000 | Overwrites the loader: document; maybe a loader-aware upload later |
 
@@ -152,7 +166,9 @@ path.
 
 The steps to bring A/B updates into this fork, in order. Each firmware step is one commit on a
 feature branch, goes through this repository's `firmware-handoff` process (see `CLAUDE.md`),
-and is committed only with the maintainer's approval.
+and is committed only with the maintainer's approval. "Change N" in this page and in the
+commit history is step 2.N below; the README's list of planned changes numbers its items by
+topic instead.
 
 ### Step 0: decisions (maintainer)
 
@@ -188,19 +204,59 @@ reasons the last decisions were needed.
 
 ### Step 2: firmware changes (one commit each)
 
-1. **Boot-state module** (`src/network/PiccoLoader.{h,cpp}`, Picco builds only): the record
-   layout and CRC with `static_assert`s matching the loader's `boot_state.h`; read both sectors
-   and pick the newest valid record; write to the older sector and read it back; detect the
-   loader; find the running copy.
+1. **Boot-state module** (Picco builds only): `src/network/PiccoBootRecord.{h,cpp}` holds the
+   record rules with no SDK calls, so host tests (`test/picco_boot_record`) run them against
+   records made by the loader repository's `mkstate.py`: layout and CRC with `static_assert`s
+   matching the loader's `boot_state.h`, picking the newest valid record, the next record and
+   its sector. `src/network/PiccoLoader.{h,cpp}` reads both sectors, finds the running copy
+   from the flash address of the app descriptor (image start + 0x20: exactly 0x100020 is A,
+   0x820020 is B, anything else, such as 0xE0020 for a plain install, means no loader), and
+   writes to the other sector with a read-back check. A range check would not do: a plain image
+   at 0xE0000 reaches well into copy A's range.
 2. **Write permission:** the `-Wl,--wrap=esp_partition_main_flash_region_safe` link flag in the
-   `picco*` environments, and the wrapper. It allows only the inactive copy and the two
-   boot-state sectors; everything else still aborts.
-3. **SD update path:** a Picco branch in `firmware_flash::flashFromSdPath()`: write the
-   inactive copy (size limit 7.125 MiB); read it back and check its SHA-256; write the TRIAL
-   record and restart instead of switching otadata.
-4. **Confirm:** at the end of `setup()` once the first screen is shown, but not after a panic;
-   plus a guard in `enterDeepSleep()`.
-5. **Show the update actions** when the loader is present (`SettingsActivity.cpp:211`).
+   `picco*` environments, and the wrapper (`src/network/PiccoLoader.cpp`). The rule is the pure
+   `writeAllowed()` in `PiccoBootRecord` (host-tested): only when running under the loader
+   (`runningSlot()`, change 1's exact-base check), and only a non-empty range entirely inside the
+   inactive copy or entirely inside the two boot-state sectors. Everything else goes to ESP-IDF's
+   own check and still aborts inside `app`. ESP-IDF calls the check at the start of
+   `esp_flash_erase_region`/`esp_flash_write`, before the flash cache is disabled, so the
+   wrapper lives in flash.
+3. **SD update path:** a Picco branch in `firmware_flash::flashFromSdPath()`, taken when
+   `picco_loader::isPresent()`. First `picco_loader::canStartTrial()`: the boot state must be
+   readable, and the running copy must not itself be on trial (`BOOT_STATE_FAIL` otherwise:
+   that record's fallback is the copy an update overwrites, and the loader's rollback boots a
+   fallback without a full check, so a failed update could leave it pointing at a broken copy).
+   Then validate the file with the copy's size (7.125 MiB) as the limit and, under the loader,
+   require the appended SHA-256 (`NO_HASH` otherwise: the loader refuses a copy without it);
+   erase and write the inactive copy with `esp_flash_*`, 64 KB at a time; read the copy back
+   from flash and check that the SHA-256 of its body equals the hash stored after it, the
+   loader's own check (`VERIFY_FAIL` otherwise, nothing switched); then `startTrial()` writes
+   the TRIAL record (`trialRecord()`: active = new copy, fallback = running copy, 3 tries, the
+   image's length and hash; host-tested to be byte-identical to `mkstate.py`'s) and the caller
+   restarts. otadata is not touched. A failure before the record write leaves the newest record
+   as it was, so a confirmed (VALID) running copy stays in charge. `firmware_flash::updateSizeLimit()` gives the SD update screen the same
+   limit, since the Picco has no second OTA partition. Without the loader nothing changes.
+4. **Confirm:** `picco_loader::confirm()` writes the newest record again as `VALID` with
+   seq + 1 (`confirmRecord()`), only when that record is a `TRIAL` of the running copy
+   (`runningOnTrial()`); otherwise it does nothing. At the end of `setup()`, a boot that does not
+   follow a panic checks `trialPending()` (normal boots pay this one read of the two records,
+   and nothing before sleep). On a trial boot, `loop()` confirms once the first real screen
+   (Home or the reader, not the boot splash) has painted and the render task is idle
+   (`ActivityManager::isScreenPainted()`), so a build that crashes opening Home or the last book
+   still rolls back; the flash erase does not interrupt a refresh (at most it delays a repaint
+   requested in the same pass, once). If that write fails,
+   `enterDeepSleep()` retries it after the radios are off. A copy that never painted a screen is
+   not confirmed. Limits, accepted: a boot whose SD card fails to start stops before the confirm,
+   and a short power-button wake goes back to sleep without one; each uses up a try, so a copy
+   that keeps meeting them rolls back to the old one.
+5. **Show the update actions** when the loader is present (`SettingsActivity.cpp:211`):
+   *SD firmware update* only, where `firmware_flash::sdUpdateAvailable()` (on the Picco,
+   `picco_loader::isPresent()`); before the long file check, `firmware_flash::preflight()`
+   refuses while the running copy is on trial ("Restart the device, then try again"); *Check for updates* stays hidden
+   until step 2.7 wires Wi-Fi updates to this fork's releases and the SD path, since today it
+   would fetch upstream's image for a second OTA partition the Picco does not have. Until step
+   2.6, an SD file without the A/B marker (an upstream build) installs, never confirms and rolls
+   back after three boots. `USER_GUIDE.md` describes the SD update on the Picco.
 6. **Refuse images that can't confirm:** an "A/B-capable" marker in Picco builds, embedded and
    scanned like the board tag (`src/network/FirmwareBoardTag.*`). The updater refuses a file
    without it. Otherwise an upstream `.bin` installed from the SD card would boot on trial three
@@ -261,11 +317,12 @@ Checks that apply to these changes:
 
 | Change | Check |
 |---|---|
-| Loader detection | Plain install (no loader): no update actions on the Picco, as today. With the loader: they appear. A blank or corrupted record area counts as "no loader". |
-| Write permission (wrap) | A write to the inactive copy succeeds; a write to the running copy, the loader or outside `app` still aborts (as the loader test app's guard test does). |
-| SD update | Update from copy A to B, then back to A. A truncated, wrong-board or corrupted file is refused before anything is written. |
-| Read-back check | Corrupt the written copy before the check (debug build): no TRIAL record is written, the device keeps running the old copy. |
-| Trial and confirm | After an update the new copy boots on trial and confirms; the About screen version changes. A build that crashes at start-up rolls back after three boots. |
+| Loader detection | Plain install (no loader): no update actions on the Picco, as today. With the loader: *SD firmware update* appears (not *Check for updates*), from copy A and from copy B. Detection depends only on where the running image starts: with the loader, a blank or corrupted record area still counts as present (the loader boots copy A). |
+| Write permission (wrap) | Under the loader, running A: erasing and writing the state sector 0xF1000 (96 bytes, read back) and a 64 KB block at 0x820000 succeed; erasing 0x100000 (the running copy) aborts with ESP-IDF's unsafe-write message, before anything is erased. Running B: the mirror image (0x100000 allowed, 0x820000 aborts). The loader area (0xE0000), the gap at 0xF2000 and the bootloader and partition table still abort too. Plain install at 0xE0000: `writeRecord` refuses and a direct erase at 0xF0000 aborts, as on stock firmware. Writes outside `app` behave as before: NVS settings save, the font cache rebuild (spiffs) and the otadata write still work. Optional: 1,000 calls of the wrapper take a few µs each. |
+| SD update | Update from copy A to B, then back to A: the log names the target copy, the record after the update is TRIAL (active = new copy, fallback = old, seq + 1) in the other sector, and the loader boots the new copy on trial. A truncated, wrong-board or corrupted file is refused before anything is written; a file without an appended SHA-256 is refused (`NO_HASH`). Starting an update while the running copy is still on trial (newest record TRIAL, active = running copy) is refused before the file check (`BOOT_STATE_FAIL`, "Restart the device, then try again"), and nothing is written. A normal update confirms at the first screen, so this needs a trial copy that crashed (debug build that panics) or a forced confirm failure. A failed TRIAL record write after the copy is written shows the same message; the old copy stays active. A file without the appended SHA-256 shows "Invalid firmware file". The progress bar steps 1% at a time during the write: check the screen keeps up without stutter or ghosting (else use 10% steps, as on the A4). The file is read twice before the write (check, then the re-check at flash time): note the total time. A power cut during the write leaves the old copy running. Expected (not yet measured): the write time plus about 2 s for the read-back of a 5.4 MB image, with the bar at 100% meanwhile; record the time from the last progress step to "written and verified". An image near the 7.125 MiB limit completes with no task-watchdog message. Debug build: log `uxTaskGetStackHighWaterMark(nullptr)` at the end of the update. |
+| Read-back check | Corrupt the written copy before the check (debug build): `VERIFY_FAIL`, no TRIAL record is written, the device keeps running the old copy. |
+| Trial and confirm | After an update the new copy boots on trial; once Home (or the reader) has painted, and not before, the log reads `copy X confirmed (seq=N)` and the newest record is `VALID`, seq + 1, in the other sector. A second update is then allowed. A normal (non-trial) boot writes nothing. A build that crashes at start-up rolls back after three boots. A debug build that panics in `HomeActivity::onEnter()` never logs `confirmed` and rolls back. |
+| Confirm after a crash | On a trial copy, force a panic (debug build): the crash report shows and nothing is confirmed, also not when the device then sleeps; the next clean boot confirms. Three crashing boots roll back. After one crash only one try may be left: a short power-button wake that goes straight back to sleep also uses one. Booting a trial copy with no working SD card three times rolls it back (accepted limit). |
 | Deep sleep | Update, then sleep and wake more than three times: the new copy stays. |
 | Wi-Fi update | Same as the SD update, from a release asset. |
 | Power cuts | Covered by the loader's phase 5 for the write order; repeat a few on the Picco by holding power off during an update. |
