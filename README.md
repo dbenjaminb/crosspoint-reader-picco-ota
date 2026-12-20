@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4 and 6 (loader detection, SD update action, write permission, SD update path, confirm) implemented and built, host-tested where testable (item 2 built only); not yet tested on hardware. The rest: design |
+| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4, 5, 6 and 9 (loader detection, update actions, write permission, SD update path, Wi-Fi path, confirm, A/B marker), the version comparison and the About row implemented and built, host-tested where testable (items 2 and 5 built only); not yet tested on hardware. Items 7, 8 and 10: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -73,9 +73,8 @@ as before.
 2. **Show the update actions** on the Picco when the loader is present: change the
    `!BoardConfig::isPicco()` condition at `SettingsActivity.cpp:211`. Without the loader the
    Picco behaves as today. Implemented for *SD firmware update*
-   (`firmware_flash::sdUpdateAvailable()`); *Check for updates* follows with the Wi-Fi path
-   (item 5). Until item 9, an SD file from an upstream build installs, never confirms and goes
-   back to the previous copy after three boots.
+   (`firmware_flash::sdUpdateAvailable()`) and *Check for updates*
+   (`firmware_flash::wifiUpdateAvailable()`, the same devices), with the Wi-Fi path (item 5).
 3. **Allow writes to the inactive copy, and nowhere else.** The Arduino core this build uses is
    prebuilt with `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y`: any write inside the running
    partition (on the Picco, the whole `app` slot: the loader, the boot state and both copies)
@@ -104,13 +103,12 @@ as before.
      and hash) instead of switching otadata; the caller restarts.
 5. **Wi-Fi updates go through the same path.** `OtaUpdater::installUpdate()` streams into
    `esp_ota_begin()`, which can't work on the Picco (its only OTA partition is the running one).
-   On the Picco it would instead download the image to the SD card
-   (`HttpDownloader::downloadToFile()`) and call `flashFromSdPath()`. Then one write path covers
-   both kinds of update, and the image is checked before any flash is touched. (The comment in
-   `FirmwareFlasher.h` already describes it this way, but the code does not do this today.)
-   Picco builds must also fetch **this fork's** releases: `OtaUpdater.cpp:23` points at
-   upstream's, and an upstream build has no confirm step, so it would roll back after three
-   boots every time.
+   On the Picco it instead downloads the image to the SD card
+   (`HttpDownloader::downloadToFile()`) and calls `flashFromSdPath()`. One write path covers
+   both kinds of update, and the image is checked before any flash is touched. Picco builds
+   fetch **this fork's** releases (`latestReleaseUrl` in `OtaUpdater.cpp`, repo set by
+   `CROSSPOINT_OTA_REPO`): an upstream build has no confirm step, so the updater refuses it
+   (item 9). Implemented (plan step 2.7).
 6. **Confirm the new copy.** Once the first real screen (Home or the reader) has painted, a
    trial copy writes its `VALID` record. Not after a crash (`rebootedFromPanic`), so a build that
    crashes at start-up or while opening Home still rolls back. If that write fails,
@@ -130,10 +128,11 @@ as before.
    and so replaces the loader with a plain install. That is a safe way back, but it ends A/B
    updates. First step: document it. Later, maybe: a loader-aware upload that writes the inactive
    copy and a trial record.
-9. **Refuse images that can't confirm.** Picco builds carry an "A/B-capable" marker, embedded
-   and scanned like the board tag (`src/network/FirmwareBoardTag.*`), and the updater refuses a
-   file without it. Otherwise an upstream `.bin` from the SD card would boot on trial three times
-   and roll back without a clear message.
+9. **Refuse images that can't confirm.** Picco builds carry the marker `CROSSPOINT-AB-V1:picco;`
+   (`src/network/PiccoAbMarker.*`), embedded and scanned like the board tag
+   (`src/network/FirmwareBoardTag.*`). Under the loader the updater refuses a file without it
+   ("Firmware does not support A/B updates"). Otherwise an upstream `.bin` from the SD card would
+   install, never confirm and roll back after three starts. Implemented.
 10. **Releases on this fork.** The existing `.github/workflows/release.yml` already builds
     `picco-gh_release` and uploads `crosspoint-<version>-picco.bin` when a release is published.
     The fork needs its first release, in a version scheme the updater can order (see below).
@@ -145,11 +144,16 @@ Decisions (maintainer, 2026-12-19):
   first, and each wake would use up a try.
 - **Wi-Fi updates go through an SD-card file**, then the SD update path: one write path, and the
   whole image is checked before flash is touched.
-- ***About* shows the running copy** (A or B), only when the loader is present.
+- ***About* shows the running copy:** a *Firmware Copy* row on the Picco reads A or B under the
+  loader ("(on trial)" until the copy confirms) and "Single (no A/B loader)" without it.
+  Implemented (plan step 2.8).
 - **Loader-aware USB upload: later.** For now the USB upload and the web installer are
   documented as replacing the loader; the loader repository's tools can flash a copy for testing.
-- **Version scheme:** extend `ota_version::isNewerThan()` to order pre-release suffixes, so this
-  fork can release `2.1.0-ab.1`, `2.1.0-ab.2`, … and stay tied to upstream's version numbers.
+- **Version scheme:** this fork releases `2.1.0-ab.1`, `2.1.0-ab.2`, … and stays tied to
+  upstream's version numbers. `ota_version::isNewerThan()` orders pre-releases of one series
+  (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0-ab.10` < `2.1.0`); other orderings are unchanged.
+  Implemented (plan step 2.9). Releases are normal GitHub releases tagged exactly `2.1.0-ab.N`
+  (no `v`); see the plan's step 3.
 
 The steps, in order (decisions, baseline build, one commit per change, releases, tests, docs), are
 in the [implementation plan](docs/picco-ab-updates.md#implementation-plan).

@@ -17,10 +17,27 @@
 
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
+#if FREEINK_DEVICE_PICCO
+#include <Arduino.h>
+#include <BoardConfig.h>
+#include <HalStorage.h>
+#endif
 #include "OtaVersion.h"
 
 namespace {
+#if FREEINK_DEVICE_PICCO
+// Picco builds update from this fork's releases: only its Picco images carry the
+// A/B marker that the updater requires under the loader (docs/picco-ab-updates.md).
+// Another fork sets -DCROSSPOINT_OTA_REPO=\"owner/repo\" in platformio.ini.
+#ifndef CROSSPOINT_OTA_REPO
+#define CROSSPOINT_OTA_REPO "dbenjaminb/crosspoint-reader-picco-ota"
+#endif
+constexpr char latestReleaseUrl[] = "https://api.github.com/repos/" CROSSPOINT_OTA_REPO "/releases/latest";
+constexpr char kDownloadDir[] = "/.crosspoint/tmp";
+constexpr char kDownloadPath[] = "/.crosspoint/tmp/firmware-update.bin";
+#else
 constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+#endif
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
@@ -49,13 +66,16 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
   char assetName[48] = {};
   bool assetNameSet = false;
+  bool assetNameTooLong = false;
   const bool ok = HttpDownloader::fetchUrl(latestReleaseUrl, [&](const uint8_t* data, size_t len) {
     size_t offset = 0;
     while (!assetNameSet && offset < len) {
       releaseParser.feed(reinterpret_cast<const char*>(data + offset), 1);
       offset++;
       if (releaseParser.foundTag()) {
-        snprintf(assetName, sizeof(assetName), "crosspoint-%s%s.bin", releaseParser.getTagName(), assetSuffix);
+        const int n =
+            snprintf(assetName, sizeof(assetName), "crosspoint-%s%s.bin", releaseParser.getTagName(), assetSuffix);
+        assetNameTooLong = n < 0 || static_cast<size_t>(n) >= sizeof(assetName);
         releaseParser.setFirmwareAssetName(assetName);
         assetNameSet = true;
       }
@@ -75,6 +95,19 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
     LOG_ERR("OTA", "No tag_name in release JSON");
     return JSON_PARSE_ERROR;
   }
+
+#if FREEINK_DEVICE_PICCO
+  // The parser keeps at most 31 characters of the tag, and the asset name has
+  // room for fewer (a tag of at most 26 characters with "-picco"): refuse an
+  // over-long tag instead of matching a cut-off name or comparing a cut-off
+  // version. Picco builds only, so other boards behave exactly as upstream.
+  if (assetNameTooLong) {
+    LOG_ERR("OTA", "Release tag too long: %s...", releaseParser.getTagName());
+    return JSON_PARSE_ERROR;
+  }
+#else
+  (void)assetNameTooLong;
+#endif
 
   if (!releaseParser.foundFirmware()) {
     LOG_INF("OTA", "No %s asset in latest release", assetName);
@@ -105,6 +138,10 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   if (!isUpdateNewer()) {
     return UPDATE_OLDER_ERROR;
   }
+
+#if FREEINK_DEVICE_PICCO
+  if (BoardConfig::isPicco()) return installFromSdCard(onProgress, ctx);
+#endif
 
   // esp_https_ota is hardwired to esp-tls/mbedTLS, whose precompiled build on this
   // package can't negotiate TLS 1.3 (see SecureClient.h). Drive the OTA partition
@@ -206,3 +243,118 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   LOG_INF("OTA", "Update completed");
   return OK;
 }
+
+#if FREEINK_DEVICE_PICCO
+namespace {
+OtaUpdater::OtaUpdaterError fromFlashResult(const firmware_flash::Result r) {
+  switch (r) {
+    case firmware_flash::Result::OK:
+      return OtaUpdater::OK;
+    case firmware_flash::Result::BAD_CHIP:
+    case firmware_flash::Result::WRONG_BOARD:
+      return OtaUpdater::WRONG_DEVICE_ERROR;
+    case firmware_flash::Result::NOT_AB_CAPABLE:
+      return OtaUpdater::NOT_AB_CAPABLE_ERROR;
+    case firmware_flash::Result::BOOT_STATE_FAIL:
+      return OtaUpdater::RESTART_FIRST_ERROR;
+    case firmware_flash::Result::OOM:
+      return OtaUpdater::OOM_ERROR;
+    case firmware_flash::Result::TOO_SMALL:
+    case firmware_flash::Result::TOO_LARGE:
+    case firmware_flash::Result::BAD_MAGIC:
+    case firmware_flash::Result::BAD_SEGMENTS:
+    case firmware_flash::Result::BAD_CHECKSUM:
+    case firmware_flash::Result::BAD_SHA:
+    case firmware_flash::Result::BAD_SIZE:
+    case firmware_flash::Result::NO_HASH:
+      return OtaUpdater::INVALID_FIRMWARE_ERROR;
+    case firmware_flash::Result::ERASE_FAIL:
+    case firmware_flash::Result::WRITE_FAIL:
+    case firmware_flash::Result::VERIFY_FAIL:
+      return OtaUpdater::WRITE_FAILED_ERROR;
+    default:
+      return OtaUpdater::INTERNAL_UPDATE_ERROR;
+  }
+}
+
+// Progress across both phases: the download fills the first half of the bar,
+// the flash write the second. Fires the callback only on whole-percent change,
+// as the streaming path does.
+struct TwoPhaseProgress {
+  size_t* processed;
+  size_t imageSize;
+  size_t phaseBase;
+  int lastPct;
+  OtaUpdater::ProgressCallback onProgress;
+  void* ctx;
+
+  void report(const size_t phaseDone) {
+    *processed = phaseBase + std::min(phaseDone, imageSize);
+    if (!onProgress || imageSize == 0) return;
+    const int pct = static_cast<int>(static_cast<uint64_t>(*processed) * 100 / (2 * static_cast<uint64_t>(imageSize)));
+    if (pct != lastPct) {
+      lastPct = pct;
+      onProgress(ctx);
+    }
+  }
+};
+}  // namespace
+
+// A Picco under the A/B loader must check the whole image (appended hash, board
+// tag, A/B marker) before it erases the inactive copy, and a missing marker is
+// only known at the end of the image. So the Wi-Fi update downloads the release
+// asset to the SD card and then takes the SD update path, which checks the file
+// and writes it like an SD-card update.
+OtaUpdater::OtaUpdaterError OtaUpdater::installFromSdCard(ProgressCallback onProgress, void* ctx) {
+  // Refuse before a 5 MB download when no update can start: the running copy
+  // is still on trial, or its boot state cannot be read. A restart settles either.
+  if (firmware_flash::preflight() != firmware_flash::Result::OK) {
+    LOG_ERR("OTA", "Update refused: restart first");
+    return RESTART_FIRST_ERROR;
+  }
+  const size_t limit = firmware_flash::updateSizeLimit();
+  if (otaSize == 0 || limit == 0 || otaSize > limit) {
+    LOG_ERR("OTA", "Release asset size %zu does not fit (limit %zu)", otaSize, limit);
+    return INTERNAL_UPDATE_ERROR;
+  }
+  if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
+      ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC) {
+    LOG_ERR("OTA", "Low heap for download (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    return OOM_ERROR;
+  }
+  if (!Storage.ensureDirectoryExists(kDownloadDir)) {
+    LOG_ERR("OTA", "Cannot create %s", kDownloadDir);
+    return INTERNAL_UPDATE_ERROR;
+  }
+  Storage.remove(kDownloadPath);
+
+  processedSize = 0;
+  totalSize = 2 * otaSize;
+  TwoPhaseProgress progress{&processedSize, otaSize, 0, -1, onProgress, ctx};
+
+  const auto dl = HttpDownloader::downloadToFile(
+      otaUrl, kDownloadPath, [&progress](size_t downloaded, size_t) { progress.report(downloaded); });
+  if (dl != HttpDownloader::OK) {
+    LOG_ERR("OTA", "Firmware download failed: %d", static_cast<int>(dl));
+    Storage.remove(kDownloadPath);
+    return dl == HttpDownloader::FILE_ERROR ? INTERNAL_UPDATE_ERROR : HTTP_ERROR;
+  }
+
+  // Full check before anything is erased; flashFromSdPath() then skips its own pass.
+  firmware_flash::Result r = firmware_flash::validateImageFile(kDownloadPath, limit);
+  if (r == firmware_flash::Result::OK) {
+    progress.phaseBase = otaSize;
+    r = firmware_flash::flashFromSdPath(
+        kDownloadPath, [](size_t written, size_t, void* c) { static_cast<TwoPhaseProgress*>(c)->report(written); },
+        &progress,
+        /*alreadyValidated=*/true);
+  }
+  Storage.remove(kDownloadPath);
+  if (r != firmware_flash::Result::OK) {
+    LOG_ERR("OTA", "Firmware install failed: %s", firmware_flash::resultName(r));
+    return fromFlashResult(r);
+  }
+  LOG_INF("OTA", "Update completed");
+  return OK;
+}
+#endif

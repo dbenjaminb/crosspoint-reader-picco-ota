@@ -3,6 +3,10 @@ PlatformIO pre-build script: inject git branch and short SHA into
 CROSSPOINT_VERSION for development environments.
 
 Results in a version string like:  1.1.0-dev-feat-kosync-xpath-05c6cf8
+When the base version is already a pre-release (a fork's 2.1.0-ab.1), the dev
+part becomes one more dot-separated identifier: 2.1.0-ab.1.dev-picco-ota-05c6cf8,
+which sorts after 2.1.0-ab.1 and before 2.1.0-ab.2 (see src/network/OtaVersion.h),
+so a dev build is still offered the next release.
 Release environments are unaffected; they set CROSSPOINT_VERSION in the ini.
 """
 
@@ -76,6 +80,11 @@ def get_base_version(project_dir):
     return config.get('crosspoint', 'version')
 
 
+def dev_version(base_version, branch, short_sha):
+    sep = '.' if '-' in base_version.split('+', 1)[0] else '-'
+    return f'{base_version}{sep}dev-{branch}-{short_sha}'
+
+
 def inject_version(env):
     # Only applies to development environments; release envs set the
     # version via build_flags in platformio.ini and are unaffected.
@@ -89,7 +98,7 @@ def inject_version(env):
     base_version = get_base_version(project_dir)
     branch = get_git_branch(project_dir)
     short_sha = get_git_short_sha(project_dir)
-    version_string = f'{base_version}-dev-{branch}-{short_sha}'
+    version_string = dev_version(base_version, branch, short_sha)
 
     def add_version(build_env, node):
         # Only these translation units depend on Git metadata. Keep library and

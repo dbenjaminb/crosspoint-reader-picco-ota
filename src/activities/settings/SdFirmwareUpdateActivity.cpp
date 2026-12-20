@@ -111,6 +111,8 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
       errorMessage = tr(STR_FIRMWARE_TOO_SMALL);
     } else if (vr == firmware_flash::Result::BAD_CHIP || vr == firmware_flash::Result::WRONG_BOARD) {
       errorMessage = tr(STR_FIRMWARE_WRONG_DEVICE);
+    } else if (vr == firmware_flash::Result::NOT_AB_CAPABLE) {
+      errorMessage = tr(STR_FIRMWARE_NOT_AB);
     } else {
       errorMessage = tr(STR_INVALID_FIRMWARE);
     }
@@ -184,6 +186,8 @@ void SdFirmwareUpdateActivity::performUpdate() {
       errorMessage = tr(STR_FIRMWARE_WRONG_DEVICE);
     } else if (result == firmware_flash::Result::BOOT_STATE_FAIL) {
       errorMessage = tr(STR_FIRMWARE_RESTART_FIRST);
+    } else if (result == firmware_flash::Result::NOT_AB_CAPABLE) {
+      errorMessage = tr(STR_FIRMWARE_NOT_AB);
     } else {
       errorMessage = tr(STR_FIRMWARE_WRITE_FAILED);
     }

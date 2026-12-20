@@ -9,8 +9,9 @@
 // esp_partition_write + ota_boot::switchTo (no Arduino Update class, no
 // esp_image_verify — those reject our patched image on X4 silicon).
 //
-// Both the SD update activity and the OTA path land here. OTA first
-// downloads the firmware to an SD-card cache file, then calls this.
+// The SD update activity lands here, and so does the Wi-Fi update on a Picco
+// (OtaUpdater downloads the release asset to an SD-card file first). Other
+// boards' Wi-Fi updates stream straight into the OTA partition instead.
 
 namespace firmware_flash {
 
@@ -35,6 +36,7 @@ enum class Result {
   NO_HASH,          // Picco A/B: image has no appended SHA-256, which the loader requires
   VERIFY_FAIL,      // Picco A/B: the written copy does not read back with the image's hash
   BOOT_STATE_FAIL,  // Picco A/B: the TRIAL boot-state record could not be read or written
+  NOT_AB_CAPABLE,   // Picco A/B: image lacks the A/B marker (PiccoAbMarker.h), so it would never confirm
 };
 
 // Progress callback: called after every chunk write. `written`/`total` are bytes.
@@ -65,7 +67,8 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
 // Run this before flashing a candidate firmware so a truncated/corrupted/
 // wrong-board .bin never reaches otadata.
 // On a Picco under the A/B loader it also requires the appended SHA-256 (NO_HASH),
-// which the loader checks before it boots a copy.
+// which the loader checks before it boots a copy, and the A/B marker
+// (NOT_AB_CAPABLE, checked last), without which the new copy would never confirm.
 //
 // `partitionSize` is the size of the destination OTA partition; pass 0 to
 // skip the size-fits-partition check (e.g. when validating ahead of partition
@@ -78,6 +81,11 @@ const char* resultName(Result r);
 // Whether this device offers the SD-card update: every board except the Picco,
 // and the Picco only under the A/B loader (its stock layout has one app slot).
 bool sdUpdateAvailable();
+
+// Whether this device offers the Wi-Fi update (Check for updates): the same
+// devices as the SD-card update, since a Picco's Wi-Fi update downloads to the
+// SD card and then takes the SD path.
+bool wifiUpdateAvailable();
 
 // Checks that need no image, for callers to run before the long validation pass.
 // On a Picco under the A/B loader: the boot state must be readable and the

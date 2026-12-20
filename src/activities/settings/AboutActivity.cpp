@@ -15,6 +15,9 @@
 #include "MappedInputManager.h"
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
+#if FREEINK_DEVICE_PICCO
+#include "network/PiccoLoader.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -30,6 +33,7 @@ enum MenuItem {
   ITEM_DISPLAY,
 #if FREEINK_DEVICE_PICCO
   ITEM_PANEL,
+  ITEM_COPY,
 #endif
   ITEM_RESOLUTION,
   ITEM_TOUCH,
@@ -58,6 +62,7 @@ const char* const menuNames[AboutActivity::ITEM_COUNT] = {
     "Display Controller",
 #if FREEINK_DEVICE_PICCO
     "Display Panel",
+    "Firmware Copy",
 #endif
     "Resolution",
     "Touch",
@@ -170,6 +175,18 @@ void AboutActivity::onEnter() {
 #if FREEINK_DEVICE_PICCO
   const char* panel = display.panelName();
   rowValues_[ITEM_PANEL] = panel ? panel : "Unknown";
+  // Which of the A/B loader's two copies runs; "Single" for a plain install
+  // without the loader. "on trial" means this copy has not confirmed itself yet:
+  // normally only after a crash or a failed confirm (it confirms after its first
+  // screen), until the next start that does not follow a crash; the loader rolls
+  // it back if that goes on for three starts.
+  const int slot = picco_loader::runningSlot();
+  if (slot == picco_loader::kSlotA || slot == picco_loader::kSlotB) {
+    rowValues_[ITEM_COPY] = slot == picco_loader::kSlotA ? "A" : "B";
+    if (picco_loader::trialPending()) rowValues_[ITEM_COPY] += " (on trial)";
+  } else {
+    rowValues_[ITEM_COPY] = "Single (no A/B loader)";
+  }
 #endif
   snprintf(buf, sizeof(buf), "%ux%u", static_cast<unsigned>(BoardConfig::ACTIVE.displayWidth),
            static_cast<unsigned>(BoardConfig::ACTIVE.displayHeight));
