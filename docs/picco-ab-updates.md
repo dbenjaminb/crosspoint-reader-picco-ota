@@ -11,8 +11,9 @@ Sources: the loader's [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader
 `common/boot_state/include/boot_state.h`.
 
 **Status (2026-12-20):** changes 2.1–2.9 are implemented, reviewed and built for the Picco,
-host-tested where testable, and merged into `develop`. The first release, `2.1.0-ab.1`, is
-published (step 3). Nothing is tested on hardware yet (step 4: phases 6 and 7).
+host-tested where testable, and merged into `develop`. Releases `2.1.0-ab.1` and `2.1.0-ab.3` are
+published (step 3). On hardware (step 4): phase 6a passed on a dev board; on the Picco, install,
+reading, sleep/wake and an SD update pass; the Wi-Fi update and a broken build's rollback are next.
 
 ## Flash layout with the loader
 
@@ -357,8 +358,8 @@ Update the README status and this page as each step lands.
 ## Installing and removing the loader (plan §8.2, §8.3)
 
 Install and removal steps, including the two full flash backups to take first, are in the
-loader repository's [plan, sections 8.2 and 8.3](https://github.com/dbenjaminb/PiccoLoader/blob/main/docs/plan-draft-0.2.md#82-boox-picco-only-after-the-dev-board-phases-pass).
-Copy A gets this fork's Picco release image.
+loader repository's [README, sections 8.2 and 8.3](https://github.com/dbenjaminb/PiccoLoader#82-boox-picco-only-after-the-dev-board-phases-pass) (the plan's sections of the same
+numbers summarise them). Copy A gets this fork's latest Picco release image.
 
 > [!WARNING]
 > On a Picco with the loader, the web installer and `pio run -e picco -t upload` write CrossPoint

@@ -6,8 +6,10 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 
 > [!IMPORTANT]
 > **This is a fork: A/B firmware updates for the Boox Picco.** Experimental: the changes are
-> implemented and released as `2.1.0-ab.1`, but not yet tested on hardware. The rest of this
-> README is upstream's, unchanged.
+> released (latest [`2.1.0-ab.3`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.3)) and installed on one Picco, where reading, sleep and
+> wake, and an SD card update work. Wi-Fi updates and the rollback of a broken build are not
+> tested yet. Install steps: [loader README, section 8.2](https://github.com/dbenjaminb/PiccoLoader#82-boox-picco-only-after-the-dev-board-phases-pass). The rest of this README is
+> upstream's, unchanged.
 
 ## This fork: A/B updates on the Boox Picco
 
@@ -63,10 +65,17 @@ test results are in the loader repository
 |---|---|---|
 | Loader written; phases 0–4 (emulator, hand-over behind Boox's bootloader, 200 deep-sleep wakes, rollback, updates written by the running copy) | Loader repo | Pass |
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
-| CrossPoint changes 1–9 | This fork | Implemented, reviewed, built; host-tested where testable. Not yet tested on hardware |
-| First release, [`2.1.0-ab.1`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.1) | This fork | Published (experimental) |
-| Phase 6: this fork's image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
-| Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
+| CrossPoint changes 1–9 | This fork | Implemented, reviewed, built; host-tested where testable. On the Picco: install and SD update work |
+| Releases: [`2.1.0-ab.1`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.1), latest [`2.1.0-ab.3`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.3) (same code, for the Wi-Fi update test; `ab.2` was a local test build) | This fork | Published (experimental) |
+| Phase 6a: this fork's image behind the loader, on an ESP32-S3 dev board (no SD card): hand-over, start-up, sleep | Loader repo | Pass (2026-12-20) |
+| Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | In progress: install, reading, sleep/wake, SD update pass (2026-12-20) |
+
+### Installing
+
+The loader goes on over USB once; after that, updates come from the SD card or over Wi-Fi.
+Steps, with the flash backups to take first: [loader README, section 8.2](https://github.com/dbenjaminb/PiccoLoader#82-boox-picco-only-after-the-dev-board-phases-pass). Copy A gets
+this fork's latest Picco release image, `crosspoint-<version>-picco.bin` from the
+[releases page](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/latest).
 
 ### Building and testing
 
