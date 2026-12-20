@@ -11,9 +11,10 @@ Sources: the loader's [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader
 `common/boot_state/include/boot_state.h`.
 
 **Status:** steps 2.1 (boot-state module), 2.2 (write permission), 2.3 (SD update path),
-2.4 (confirm) and 2.6 (A/B marker) are implemented, host-tested where testable and built for the
-Picco; 2.5 (SD update action shown under the loader) is implemented and built. Nothing is tested
-on hardware yet. Steps 2.7 onwards are design only.
+2.4 (confirm), 2.6 (A/B marker) and 2.9 (version comparison) are implemented, host-tested where
+testable and built for the Picco; 2.5 (SD update action shown under the loader) is implemented
+and built. Nothing is tested on hardware yet. Steps 2.7 and 2.8 are design only; steps 3
+onwards are not started.
 
 ## Flash layout with the loader
 
@@ -150,7 +151,7 @@ image and 20 updates in a row, and phase 5 passed 190 power cuts.
 | `src/network/OtaUpdater.cpp` `installUpdate()` | Streams into `esp_ota_begin/write/end`, `esp_ota_set_boot_partition()` | Picco: download to the SD card, then `flashFromSdPath()` (proposed) |
 | `src/network/FirmwareFlasher.h` | Comment says Wi-Fi updates go through an SD file first | Stale today; true after the change above |
 | `src/network/OtaUpdater.cpp:23` `latestReleaseUrl` | Upstream's latest release, asset `crosspoint-<version>-picco.bin` | This fork's releases on Picco builds (upstream builds can't confirm) |
-| `src/network/OtaVersion.h` `isNewerThan()` | Compares major.minor.patch and pre-release vs stable only | Must order this fork's versions (scheme to choose) |
+| `src/network/OtaVersion.h` `isNewerThan()` | Compares major.minor.patch and pre-release vs stable only | Orders pre-releases of one series (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0`); other orderings unchanged (change 9, done) |
 | `src/network/FirmwareBoardTag.*` | Board tag embedded in the image and checked before flashing | Model for the A/B marker (`src/network/PiccoAbMarker.*`), required under the loader by `validateImageFile()` (change 6, done) |
 | `src/main.cpp` end of `setup()` (~line 940) | Picks the first screen; `rebootedFromPanic` shows the crash report | Confirm a trial copy after the first screen, not after a panic (change 4, done: `loop()`) |
 | `src/main.cpp:593` `enterDeepSleep()` | The only deep-sleep path | Retry a failed confirm before sleeping (change 4, done) |
@@ -185,9 +186,12 @@ reasons the last decisions were needed.
   it, so the Wi-Fi path would never offer a usable update. Picco builds of this fork must
   update from **this fork's** releases.
 - **A version scheme for this fork.** `ota_version::isNewerThan()` (`src/network/OtaVersion.h`)
-  compares major.minor.patch and only whether a version is a pre-release: `2.1.0-ab.1` and
-  `2.1.0-ab.2` count as equal, and build metadata (`+...`) is ignored. Decided: extend the
-  comparison (step 2, change 9).
+  compared major.minor.patch and only whether a version is a pre-release (`2.1.0-ab.1` and
+  `2.1.0-ab.2` counted as equal). Decided: order pre-releases of one series; done in change 9.
+  The fork's builds (`2.1.0-ab.N`) sort before upstream's `2.1.0` on purpose: they are
+  pre-releases of the upstream version they are based on, Picco builds fetch only this fork's
+  releases (step 2.7), and the A/B marker refuses upstream images anyway. `N` starts again at 1
+  when the fork moves to a new upstream version (`2.2.0-ab.1` > `2.1.0-ab.9`).
 
 ### Step 1: baseline
 
@@ -278,9 +282,22 @@ reasons the last decisions were needed.
    A/B marker check (do not add a marker scanner to `OtaUpdater`'s streaming write: a missing
    marker is only known at the end of the image); fix the stale comment in `FirmwareFlasher.h`.
 8. **About:** show the running copy (A or B) when the loader is present.
-9. **Version comparison:** extend `ota_version::isNewerThan()` (`src/network/OtaVersion.h`) to
-   order pre-release identifiers per SemVer (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0`), with unit
-   tests. It is shared by all boards, so the change must keep every existing ordering.
+9. **Version comparison:** `ota_version::isNewerThan()` (`src/network/OtaVersion.h`) orders two
+   pre-releases of the same version when their first identifier matches (one release series):
+   the rest follow SemVer 11.4 (numeric identifiers by value, numeric < alphanumeric, more
+   identifiers win), so `2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0-ab.10` < `2.1.0`. Pre-releases of
+   different series (`-rc` and `-dev`, or dev builds named after a branch and commit) are still
+   never newer than each other, as before, so a dev build does not update itself to a release
+   candidate; a pre-release with an empty identifier (`ab..1`, `ab.`) is never newer, and
+   nothing is newer than it except a release. Build metadata is ignored. Shared by all boards:
+   every earlier ordering is kept (the old tests pass unchanged, and the old code passes the new
+   tests for unchanged cases); upstream's own version strings (`-rc+<hash>`,
+   `-dev-<branch>-<sha>`, `+slim`) usually have a single pre-release identifier (a dev build of
+   a branch whose name contains a dot has more), so nothing changes for them.
+   `scripts/git_branch.py` names dev builds on a pre-release base `2.1.0-ab.1.dev-<branch>-<sha>`
+   (a dot, not a hyphen), which sorts after `-ab.1` and before `-ab.2`, so a dev build is still
+   offered the next release; on a plain base (`2.1.0`) nothing changes. Host tests:
+   `test/ota_version`, 10 groups.
 
 ### Step 3: releases on this fork
 
@@ -289,7 +306,19 @@ reasons the last decisions were needed.
   (`release_candidate.yml` does the same for `picco-gh_release_rc`). The fork has no releases
   yet.
 - Check that the release workflow runs on this fork (secrets, permissions), then publish a
-  first release in the version scheme from step 0.
+  first release in the version scheme from step 0:
+  - Set `version` in `platformio.ini`'s `[crosspoint]` section (the first `version =` line,
+    which `release.yml` reads) to `2.1.0-ab.1`; the tag must equal it.
+  - Tag exactly `2.1.0-ab.1`, without a leading `v`: `release.yml` would strip a `v`, but the
+    updater compares the release's `tag_name` as it is and cannot parse `v2.1.0-ab.1`.
+  - Publish it as a **normal** release, not a GitHub pre-release: for pre-releases
+    `release.yml` expects the tag `<version>rc`, and the updater's `/releases/latest` skips them.
+  - Later releases count up (`-ab.2`, …); `N` starts at 1 again on a new upstream version.
+  - The fork does not use release-candidate builds: their version (`2.1.0-ab.2-rc+<hash>`)
+    sorts above every `-ab.N` (an alphanumeric identifier beats a number in SemVer), so such a
+    device would never be offered the next release. Update those by hand if ever built.
+  - Start the phase 7 Wi-Fi update test from a release build (or a dev build, which on the
+    pre-release base is named `-ab.N.dev-…` and updates), never from an RC build.
 
 ### Step 4: tests
 

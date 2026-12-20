@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4, 6 and 9 (loader detection, SD update action, write permission, SD update path, confirm, A/B marker) implemented and built, host-tested where testable (item 2 built only); not yet tested on hardware. The rest: design |
+| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4, 6 and 9 (loader detection, SD update action, write permission, SD update path, confirm, A/B marker) and the version comparison implemented and built, host-tested where testable (item 2 built only); not yet tested on hardware. The rest: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -149,8 +149,11 @@ Decisions (maintainer, 2026-12-19):
 - ***About* shows the running copy** (A or B), only when the loader is present.
 - **Loader-aware USB upload: later.** For now the USB upload and the web installer are
   documented as replacing the loader; the loader repository's tools can flash a copy for testing.
-- **Version scheme:** extend `ota_version::isNewerThan()` to order pre-release suffixes, so this
-  fork can release `2.1.0-ab.1`, `2.1.0-ab.2`, … and stay tied to upstream's version numbers.
+- **Version scheme:** this fork releases `2.1.0-ab.1`, `2.1.0-ab.2`, … and stays tied to
+  upstream's version numbers. `ota_version::isNewerThan()` orders pre-releases of one series
+  (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0-ab.10` < `2.1.0`); other orderings are unchanged.
+  Implemented (plan step 2.9). Releases are normal GitHub releases tagged exactly `2.1.0-ab.N`
+  (no `v`); see the plan's step 3.
 
 The steps, in order (decisions, baseline build, one commit per change, releases, tests, docs), are
 in the [implementation plan](docs/picco-ab-updates.md#implementation-plan).
