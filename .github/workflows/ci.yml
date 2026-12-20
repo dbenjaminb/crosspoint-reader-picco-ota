@@ -4,6 +4,14 @@ on:
   push:
     branches: [develop, picco-ota]
   pull_request:
+  # Actions tab -> CI (build) -> Run workflow: choose "all" to build every board.
+  workflow_dispatch:
+    inputs:
+      boards:
+        description: Boards to build
+        type: choice
+        options: [picco, all]
+        default: picco
 
 permissions:
   contents: read
@@ -86,35 +94,37 @@ jobs:
       - name: Run cppcheck
         run: pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high
 
+  # This fork (picco-ota) changes only the BOOX Picco, so pushes and pull requests
+  # build the picco environment alone; a manual run can build every board.
+  # Short board-specific names keep artifacts easy to identify; the release
+  # workflow applies the published crosspoint-<version>-<device>.bin names.
+  boards:
+    name: Choose boards
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - id: pick
+        env:
+          BOARDS: ${{ inputs.boards || 'picco' }}
+        run: |
+          set -euo pipefail
+          picco='{"env":"picco","asset":"firmware-picco.bin"}'
+          if [ "$BOARDS" = all ]; then
+            include='[{"env":"default","asset":"firmware.bin"},{"env":"sticky","asset":"firmware-sticky.bin"},{"env":"x4pro","asset":"firmware-x4pro.bin"},{"env":"x4c","asset":"firmware-x4c.bin"},{"env":"papermono","asset":"firmware-papermono.bin"},{"env":"metalio_eink4","asset":"firmware-metalio_eink4.bin"},{"env":"eego_a4","asset":"firmware-eego_a4.bin"},'"$picco"',{"env":"onepage","asset":"firmware-onepage.bin"},{"env":"ws397","asset":"firmware-ws397.bin"}]'
+          else
+            include="[$picco]"
+          fi
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.env }}
+    needs: boards
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # Short board-specific names keep pull-request artifacts easy to identify.
-        # The release workflow applies the published crosspoint-<version>-<device>.bin names.
-        include:
-          - env: default
-            asset: firmware.bin
-          - env: sticky
-            asset: firmware-sticky.bin
-          - env: x4pro
-            asset: firmware-x4pro.bin
-          - env: x4c
-            asset: firmware-x4c.bin
-          - env: papermono
-            asset: firmware-papermono.bin
-          - env: metalio_eink4
-            asset: firmware-metalio_eink4.bin
-          - env: eego_a4
-            asset: firmware-eego_a4.bin
-          - env: picco
-            asset: firmware-picco.bin
-          - env: onepage
-            asset: firmware-onepage.bin
-          - env: ws397
-            asset: firmware-ws397.bin
+        include: ${{ fromJSON(needs.boards.outputs.include) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -239,6 +249,7 @@ jobs:
   test-status:
     name: Test Status
     needs:
+      - boards
       - build
       - clang-format
       - cppcheck
