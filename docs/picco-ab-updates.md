@@ -13,7 +13,7 @@ Sources: the loader's [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader
 **Status (2026-12-20):** changes 2.1–2.9 are implemented, reviewed and built for the Picco,
 host-tested where testable, and merged into `develop`. Releases `2.1.0-ab.1` and `2.1.0-ab.3` are
 published (step 3). On hardware (step 4): phase 6a passed on a dev board; on the Picco, install,
-reading, sleep/wake and an SD update pass; the Wi-Fi update and a broken build's rollback are next.
+reading, sleep/wake, an SD update and a Wi-Fi update pass; a broken build's rollback is next.
 
 ## Flash layout with the loader
 
@@ -387,3 +387,17 @@ Checks that apply to these changes:
 
 Hardware checks on the Picco are the human's (plan phase 7): install, read and sleep/wake
 50 times, an SD update, a Wi-Fi update, then a deliberately broken build that must roll back.
+
+**Results on the Picco (2026-12-20, one device; full log in the [loader README](https://github.com/dbenjaminb/PiccoLoader#phase-7-on-the-picco-2026-12-20-in-progress)):**
+
+| Check | Result |
+|---|---|
+| Loader detection | Pass: under the loader both *SD firmware update* and *Check for updates* appear; the SD update ran from copy A, the Wi-Fi update from copy B |
+| SD update | Pass, A to B: a local `2.1.0-ab.2` build from the card; log names copy B, written and verified in 25 s, TRIAL seq 2 in sector 1, loader booted B on trial. Back to A was done by the Wi-Fi update below, not by SD. Refused images not tried yet |
+| A/B marker | This fork's builds install; refusing an upstream image not tried yet |
+| Trial and confirm | Pass, twice: `copy B confirmed (seq=3)` at 4.1 s and `copy A confirmed (seq=5)` at 3.1 s after the restart, VALID in the other sector |
+| About | Pass: *Firmware Copy* A after install, B after the SD update, A after the Wi-Fi update, with the right version each time |
+| Wi-Fi update | Pass, B to A: *Check for Updates* on `2.1.0-ab.2` offered the published `2.1.0-ab.3`; downloaded to `/.crosspoint/tmp/firmware-update.bin` (5,367,984 bytes), written to copy A and verified in 29 s, TRIAL seq 4, confirmed |
+| Deep sleep | Sleep and wake on battery work (each wake restarts through the loader). On USB power CrossPoint only light-sleeps, which does not reach the loader. 50 cycles after an update still to do |
+| Confirm after a crash, broken build rolls back | To do (needs a test-only build) |
+| Read-back check, write permission, power cuts | Not tried on the Picco (debug builds or deliberate cuts); covered on the dev board by the loader's phases 4 and 5 |
