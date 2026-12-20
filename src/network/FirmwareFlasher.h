@@ -75,6 +75,17 @@ Result validateImageFile(const char* sdPath, size_t partitionSize);
 
 const char* resultName(Result r);
 
+// Whether this device offers the SD-card update: every board except the Picco,
+// and the Picco only under the A/B loader (its stock layout has one app slot).
+bool sdUpdateAvailable();
+
+// Checks that need no image, for callers to run before the long validation pass.
+// On a Picco under the A/B loader: the boot state must be readable and the
+// running copy must not itself be on trial (picco_loader::canStartTrial()), else
+// BOOT_STATE_FAIL; a restart settles either. OK everywhere else.
+// flashFromSdPath() repeats the check before it erases anything.
+Result preflight();
+
 // Size limit for an update image on this device: the inactive copy on a Picco
 // under the A/B loader, else the next OTA app partition. 0 when there is no
 // place to update to.

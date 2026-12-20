@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Changes 1, 3, 4 and 6 (loader detection, write permission, SD update path, confirm) implemented, host-tested and built; not yet tested on hardware. The rest: design |
+| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4 and 6 (loader detection, SD update action, write permission, SD update path, confirm) implemented and built, host-tested where testable (item 2 built only); not yet tested on hardware. The rest: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -72,7 +72,10 @@ as before.
    `src/network/PiccoLoader.{h,cpp}` the flash access.
 2. **Show the update actions** on the Picco when the loader is present: change the
    `!BoardConfig::isPicco()` condition at `SettingsActivity.cpp:211`. Without the loader the
-   Picco behaves as today.
+   Picco behaves as today. Implemented for *SD firmware update*
+   (`firmware_flash::sdUpdateAvailable()`); *Check for updates* follows with the Wi-Fi path
+   (item 5). Until item 9, an SD file from an upstream build installs, never confirms and goes
+   back to the previous copy after three boots.
 3. **Allow writes to the inactive copy, and nowhere else.** The Arduino core this build uses is
    prebuilt with `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y`: any write inside the running
    partition (on the Picco, the whole `app` slot: the loader, the boot state and both copies)

@@ -776,7 +776,9 @@ void setup() {
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                      : MappedInputManager::Button::Up;
-  // The Picco has no second app slot to flash into (partitions_picco.csv).
+  // Off on the Picco: its stock layout has no second app slot (partitions_picco.csv),
+  // and under the A/B loader the loader's rollback covers a bad copy; the SD update
+  // is in Settings there.
   const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
                                     !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
 

@@ -66,6 +66,15 @@ void SdFirmwareUpdateActivity::onPickerResult(const ActivityResult& result) {
 }
 
 bool SdFirmwareUpdateActivity::validateFirmware() {
+  // Refuse before the long validation pass when the device cannot take an update
+  // right now (Picco under the A/B loader: the running copy is still on trial).
+  const auto pr = firmware_flash::preflight();
+  if (pr != firmware_flash::Result::OK) {
+    LOG_ERR("FW", "update not possible now: %s", firmware_flash::resultName(pr));
+    errorMessage = tr(STR_FIRMWARE_RESTART_FIRST);
+    return false;
+  }
+
   HalFile file;
   if (!Storage.openFileForRead("FW", firmwarePath.c_str(), file) || !file) {
     errorMessage = tr(STR_FIRMWARE_FILE_OPEN_FAILED);
@@ -169,9 +178,15 @@ void SdFirmwareUpdateActivity::performUpdate() {
     // BAD_CHIP / WRONG_BOARD here is the TOCTOU re-validation catching a
     // wrong-device image the pre-confirmation pass missed (e.g. the SD card
     // was swapped).
-    errorMessage = result == firmware_flash::Result::BAD_CHIP || result == firmware_flash::Result::WRONG_BOARD
-                       ? tr(STR_FIRMWARE_WRONG_DEVICE)
-                       : tr(STR_FIRMWARE_WRITE_FAILED);
+    // BOOT_STATE_FAIL (Picco under the A/B loader): the boot state could not be
+    // read or written, or the running copy is on trial; a restart settles it.
+    if (result == firmware_flash::Result::BAD_CHIP || result == firmware_flash::Result::WRONG_BOARD) {
+      errorMessage = tr(STR_FIRMWARE_WRONG_DEVICE);
+    } else if (result == firmware_flash::Result::BOOT_STATE_FAIL) {
+      errorMessage = tr(STR_FIRMWARE_RESTART_FIRST);
+    } else {
+      errorMessage = tr(STR_FIRMWARE_WRITE_FAILED);
+    }
     RenderLock lock(*this);
     state = State::FAILED;
     requestUpdate();

@@ -1,6 +1,7 @@
 #include "FirmwareFlasher.h"
 
 #include <Arduino.h>
+#include <BoardConfig.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <esp_ota_ops.h>
@@ -78,6 +79,23 @@ const char* resultName(Result r) {
       return "BOOT_STATE_FAIL";
   }
   return "?";
+}
+
+bool sdUpdateAvailable() {
+#if FREEINK_DEVICE_PICCO
+  if (BoardConfig::isPicco()) return picco_loader::isPresent();
+#endif
+  return !BoardConfig::isPicco();
+}
+
+Result preflight() {
+#if FREEINK_DEVICE_PICCO
+  if (picco_loader::isPresent()) {
+    picco_loader::BootState state;
+    if (!picco_loader::canStartTrial(state)) return Result::BOOT_STATE_FAIL;
+  }
+#endif
+  return Result::OK;
 }
 
 size_t updateSizeLimit() {
