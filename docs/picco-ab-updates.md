@@ -2,19 +2,17 @@
 
 This page is the working reference for the CrossPoint side of the
 [Picco A/B loader](https://github.com/dbenjaminb/PiccoLoader). The README section
-*This fork: A/B updates on the Boox Picco* gives the overview and the list of planned changes;
-this page has the details needed to implement and check them.
+*This fork: A/B updates on the Boox Picco* gives the overview; this page has the numbered list
+of changes (step 2 of the implementation plan: "change N" is step 2.N), the decisions behind
+them, the code they touch and how to check each one.
 
 Sources: the loader's [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader/blob/main/docs/plan-draft-0.2.md)
-(section 5 is the CrossPoint side; section numbers below refer to it), its
-[PROGRESS.md](https://github.com/dbenjaminb/PiccoLoader/blob/main/PROGRESS.md) and
+(section 5 is the CrossPoint side; section numbers below refer to it) and
 `common/boot_state/include/boot_state.h`.
 
-**Status:** steps 2.1 (boot-state module), 2.2 (write permission), 2.3 (SD update path),
-2.4 (confirm), 2.6 (A/B marker) and 2.9 (version comparison) are implemented, host-tested where
-testable and built for the Picco; 2.5 (SD update action shown under the loader), 2.7 (Wi-Fi
-updates through the SD path) and 2.8 (About shows the running copy) are implemented and built.
-Nothing is tested on hardware yet. Steps 3 onwards are not started.
+**Status (2026-12-20):** changes 2.1–2.9 are implemented, reviewed and built for the Picco,
+host-tested where testable, and merged into `develop`. The first release, `2.1.0-ab.1`, is
+published (step 3). Nothing is tested on hardware yet (step 4: phases 6 and 7).
 
 ## Flash layout with the loader
 
@@ -140,7 +138,9 @@ The loader's own test app proves the write path works when the check allows it
 (`CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y` there): phase 4 passed 9/9, including a 5.25 MB
 image and 20 updates in a row, and phase 5 passed 190 power cuts.
 
-## Code this touches (as of `develop` at 7afd5445)
+## Code this touches
+
+"Today" is upstream as forked (`develop` at 7afd5445); line numbers are as of `2.1.0-ab.1`.
 
 | Place | Today | With the loader |
 |---|---|---|
@@ -153,10 +153,9 @@ image and 20 updates in a row, and phase 5 passed 190 power cuts.
 | `src/network/OtaUpdater.cpp` `latestReleaseUrl` | Upstream's latest release, asset `crosspoint-<version>-picco.bin` | This fork's releases on Picco builds, repo from `CROSSPOINT_OTA_REPO` (upstream builds can't confirm); a tag too long for the asset name is refused (change 7, done) |
 | `src/network/OtaVersion.h` `isNewerThan()` | Compares major.minor.patch and pre-release vs stable only | Orders pre-releases of one series (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0`); other orderings unchanged (change 9, done) |
 | `src/network/FirmwareBoardTag.*` | Board tag embedded in the image and checked before flashing | Model for the A/B marker (`src/network/PiccoAbMarker.*`), required under the loader by `validateImageFile()` (change 6, done) |
-| `src/main.cpp` end of `setup()` (~line 940) | Picks the first screen; `rebootedFromPanic` shows the crash report | Confirm a trial copy after the first screen, not after a panic (change 4, done: `loop()`) |
-| `src/main.cpp:593` `enterDeepSleep()` | The only deep-sleep path | Retry a failed confirm before sleeping (change 4, done) |
-| `src/main.cpp:758` | SDK recovery hatch (`RecoveryBoot`, switches otadata) off on the Picco | Must stay off |
-| `src/main.cpp:779-781` `recoveryFirmwareMode` | Button held at power-on opens the SD firmware picker; off on the Picco | Stays off: the loader's rollback covers a bad copy, and the SD update is in Settings |
+| `src/main.cpp` end of `setup()` (~line 964) | Picks the first screen; `rebootedFromPanic` shows the crash report | Confirm a trial copy after the first screen, not after a panic (change 4, done: `loop()`) |
+| `src/main.cpp:605` `enterDeepSleep()` | The only deep-sleep path | Retry a failed confirm before sleeping (change 4, done) |
+| `src/main.cpp:782` `recoveryFirmwareMode` | Button held at power-on opens the SD firmware picker; off on the Picco | Stays off: the loader's rollback covers a bad copy, and the SD update is in Settings. (The SDK's `RecoveryBoot` library, which switches otadata, is not called from `src/`.) |
 | `src/activities/settings/AboutActivity.cpp` | Device, firmware and hardware rows; a *Display Panel* row on the Picco | Picco: *Firmware Copy* row (A, B, "(on trial)", or Single without the loader) (change 8, done) |
 | `src/network/FirmwareFlasher.cpp` `runningPartitionChipId()` | Reads the chip id at the start of `app` | That is the loader's header; same chip id (ESP32-S3), so no change |
 | `scripts/app_only_upload.py` | USB upload writes at 0xE0000 | Overwrites the loader: document; maybe a loader-aware upload later |
@@ -169,8 +168,7 @@ path.
 The steps to bring A/B updates into this fork, in order. Each firmware step is one commit on a
 feature branch, goes through this repository's `firmware-handoff` process (see `CLAUDE.md`),
 and is committed only with the maintainer's approval. "Change N" in this page and in the
-commit history is step 2.N below; the README's list of planned changes numbers its items by
-topic instead.
+commit history is step 2.N below.
 
 ### Step 0: decisions (maintainer)
 
@@ -318,20 +316,22 @@ reasons the last decisions were needed.
 
 ### Step 3: releases on this fork
 
-- GitHub Actions is enabled on this fork. `.github/workflows/release.yml` already builds
-  `picco-gh_release` when a release is published and uploads `crosspoint-<version>-picco.bin`
-  (`release_candidate.yml` does the same for `picco-gh_release_rc`). The fork has no releases
-  yet.
-- Check that the release workflow runs on this fork (secrets, permissions), then publish a
-  first release in the version scheme from step 0:
+- GitHub Actions is enabled on this fork. `.github/workflows/release.yml` builds
+  `picco-gh_release` (and the other boards) when a release is published and uploads
+  `crosspoint-<version>-picco.bin`. **Done (2026-12-20):** first release
+  [`2.1.0-ab.1`](https://github.com/dbenjaminb/crosspoint-reader-picco-ota/releases/tag/2.1.0-ab.1),
+  on the commit that sets the version. The fork has no `FREEINK_LCP_RELEASE_KEY` secret, so its
+  release builds lack LCP, like self-builds.
+- Rules for every release, in the version scheme from step 0:
   - Set `version` in `platformio.ini`'s `[crosspoint]` section (the first `version =` line,
     which `release.yml` reads) to `2.1.0-ab.1`; the tag must equal it.
   - Picco builds fetch the releases of `CROSSPOINT_OTA_REPO` (default
     `dbenjaminb/crosspoint-reader-picco-ota`, in `OtaUpdater.cpp`); another fork sets
     `-DCROSSPOINT_OTA_REPO=\"owner/repo\"` in the Picco envs of `platformio.ini`.
   - Tag exactly `2.1.0-ab.1`, without a leading `v`, at most 26 characters (the asset name
-    `crosspoint-<tag>-picco.bin` must fit the updater's 47; longer tags are refused): `release.yml` would strip a `v`, but the
-    updater compares the release's `tag_name` as it is and cannot parse `v2.1.0-ab.1`.
+    `crosspoint-<tag>-picco.bin` must fit the updater's 47; longer tags are refused):
+    `release.yml` would strip a `v`, but the updater compares the release's `tag_name` as it
+    is and cannot parse `v2.1.0-ab.1`.
   - Publish it as a **normal** release, not a GitHub pre-release: for pre-releases
     `release.yml` expects the tag `<version>rc`, and the updater's `/releases/latest` skips them.
   - Later releases count up (`-ab.2`, …); `N` starts at 1 again on a new upstream version.
@@ -354,19 +354,11 @@ reasons the last decisions were needed.
 
 Update the README status and this page as each step lands.
 
-Steps 1 and 2 can start once step 0 is answered. Step 3 does not block the firmware work, but a
-Wi-Fi update can only be tested once a release exists.
-
 ## Installing and removing the loader (plan §8.2, §8.3)
 
-Short version; the plan has the full steps.
-
-1. Take two full 16 MB flash backups over USB (`esptool read-flash 0 0x1000000`) and compare
-   them. Keep them somewhere safe: NVS may hold Wi-Fi credentials.
-2. Write the loader at 0xE0000, a boot-state area at 0xF0000 (made by the loader repo's
-   `tools/mkstate.py`), and CrossPoint into copy A at 0x100000.
-3. To remove it: write a plain CrossPoint build at 0xE0000 (the normal USB upload, or the web
-   installer), or restore the backup.
+Install and removal steps, including the two full flash backups to take first, are in the
+loader repository's [plan, sections 8.2 and 8.3](https://github.com/dbenjaminb/PiccoLoader/blob/main/docs/plan-draft-0.2.md#82-boox-picco-only-after-the-dev-board-phases-pass).
+Copy A gets this fork's Picco release image.
 
 > [!WARNING]
 > On a Picco with the loader, the web installer and `pio run -e picco -t upload` write CrossPoint
