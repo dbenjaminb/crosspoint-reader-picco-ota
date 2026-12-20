@@ -355,7 +355,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 #### 3.6.4 System
 
-**About** shows hardware and firmware information. On EEGO Reader A4, it also shows the factory UID, matching the stock firmware. If the UID cannot be read, its value shows **Error.**
+**About** shows hardware and firmware information. On EEGO Reader A4, it also shows the factory UID, matching the stock firmware. If the UID cannot be read, its value shows **Error.** On the BOOX Picco, **Firmware Copy** shows which of the two firmware copies is running when the [A/B loader](docs/picco-ab-updates.md) is installed (**A** or **B**, with **(on trial)** if the new firmware has not yet started properly, for example after a crash), or **Single (no A/B loader)** without it.
 
 - **Time to Auto-Sleep** (**Settings → Display**): Set the duration of inactivity before the device automatically goes to sleep; options are 1, 3, 5, 10 (default), 15 or 30 minutes.
 

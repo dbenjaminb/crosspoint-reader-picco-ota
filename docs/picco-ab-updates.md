@@ -12,9 +12,9 @@ Sources: the loader's [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader
 
 **Status:** steps 2.1 (boot-state module), 2.2 (write permission), 2.3 (SD update path),
 2.4 (confirm), 2.6 (A/B marker) and 2.9 (version comparison) are implemented, host-tested where
-testable and built for the Picco; 2.5 (SD update action shown under the loader) is implemented
-and built. Nothing is tested on hardware yet. Steps 2.7 and 2.8 are design only; steps 3
-onwards are not started.
+testable and built for the Picco; 2.5 (SD update action shown under the loader) and 2.8 (About
+shows the running copy) are implemented and built. Nothing is tested on hardware yet. Step 2.7
+is design only; steps 3 onwards are not started.
 
 ## Flash layout with the loader
 
@@ -157,6 +157,7 @@ image and 20 updates in a row, and phase 5 passed 190 power cuts.
 | `src/main.cpp:593` `enterDeepSleep()` | The only deep-sleep path | Retry a failed confirm before sleeping (change 4, done) |
 | `src/main.cpp:758` | SDK recovery hatch (`RecoveryBoot`, switches otadata) off on the Picco | Must stay off |
 | `src/main.cpp:779-781` `recoveryFirmwareMode` | Button held at power-on opens the SD firmware picker; off on the Picco | Stays off: the loader's rollback covers a bad copy, and the SD update is in Settings |
+| `src/activities/settings/AboutActivity.cpp` | Device, firmware and hardware rows; a *Display Panel* row on the Picco | Picco: *Firmware Copy* row (A, B, "(on trial)", or Single without the loader) (change 8, done) |
 | `src/network/FirmwareFlasher.cpp` `runningPartitionChipId()` | Reads the chip id at the start of `app` | That is the loader's header; same chip id (ESP32-S3), so no change |
 | `scripts/app_only_upload.py` | USB upload writes at 0xE0000 | Overwrites the loader: document; maybe a loader-aware upload later |
 
@@ -174,8 +175,8 @@ topic instead.
 ### Step 0: decisions (maintainer)
 
 **Decided (2026-12-19):** confirm once the first screen is shown (not after a panic) and before
-deep sleep; Wi-Fi updates go through an SD-card file; *About* shows the running copy when the
-loader is present; a loader-aware USB upload later; extend the version comparison to order
+deep sleep; Wi-Fi updates go through an SD-card file; *About* shows the running copy (A or B;
+"Single" on a plain install, the maintainer's choice at step 2.8); a loader-aware USB upload later; extend the version comparison to order
 pre-release suffixes (`2.1.0-ab.1` < `2.1.0-ab.2` < `2.1.0`). The two items below are the
 reasons the last decisions were needed.
 
@@ -281,7 +282,12 @@ reasons the last decisions were needed.
    the image to the SD card and use the SD update path, so `validateImageFile()` applies the
    A/B marker check (do not add a marker scanner to `OtaUpdater`'s streaming write: a missing
    marker is only known at the end of the image); fix the stale comment in `FirmwareFlasher.h`.
-8. **About:** show the running copy (A or B) when the loader is present.
+8. **About:** a Picco-only row *Firmware Copy*, after *Display Panel*, shows the running copy
+   (`picco_loader::runningSlot()`): `A` or `B` under the loader, `A (on trial)` / `B (on trial)`
+   while the newest record is still a TRIAL of this copy (`picco_loader::trialPending()`, two
+   96-byte reads when About opens; normally only after a crash or a failed confirm, since a
+   trial copy confirms after its first screen), and `Single (no A/B loader)` for a plain
+   install. Hardcoded English like the other About rows (support reads screenshots).
 9. **Version comparison:** `ota_version::isNewerThan()` (`src/network/OtaVersion.h`) orders two
    pre-releases of the same version when their first identifier matches (one release series):
    the rest follow SemVer 11.4 (numeric identifiers by value, numeric < alphanumeric, more
@@ -367,6 +373,7 @@ Checks that apply to these changes:
 | Trial and confirm | After an update the new copy boots on trial; once Home (or the reader) has painted, and not before, the log reads `copy X confirmed (seq=N)` and the newest record is `VALID`, seq + 1, in the other sector. A second update is then allowed. A normal (non-trial) boot writes nothing. A build that crashes at start-up rolls back after three boots. A debug build that panics in `HomeActivity::onEnter()` never logs `confirmed` and rolls back. |
 | Confirm after a crash | On a trial copy, force a panic (debug build): the crash report shows and nothing is confirmed, also not when the device then sleeps; the next clean boot confirms. Three crashing boots roll back. After one crash only one try may be left: a short power-button wake that goes straight back to sleep also uses one. Booting a trial copy with no working SD card three times rolls it back (accepted limit). |
 | Deep sleep | Update, then sleep and wake more than three times: the new copy stays. |
+| About | Settings → About on the Picco: *Firmware Copy* reads `A` when copy A runs and `B` after an update to B; right after a crash on a trial copy (debug build that panics), `A (on trial)` / `B (on trial)` until the next clean boot confirms; a plain install (no loader) reads `Single (no A/B loader)`. |
 | Wi-Fi update | Same as the SD update, from a release asset. |
 | Power cuts | Covered by the loader's phase 5 for the write order; repeat a few on the Picco by holding power off during an update. |
 

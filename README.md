@@ -54,7 +54,7 @@ results are in the loader repository:
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
 | Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
-| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4, 6 and 9 (loader detection, SD update action, write permission, SD update path, confirm, A/B marker) and the version comparison implemented and built, host-tested where testable (item 2 built only); not yet tested on hardware. The rest: design |
+| CrossPoint changes (below) | This fork | Items 1, 2, 3, 4, 6 and 9 (loader detection, SD update action, write permission, SD update path, confirm, A/B marker), the version comparison and the About row implemented and built, host-tested where testable (item 2 built only); not yet tested on hardware. The rest: design |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
 ### Planned changes in this fork
@@ -146,7 +146,9 @@ Decisions (maintainer, 2026-12-19):
   first, and each wake would use up a try.
 - **Wi-Fi updates go through an SD-card file**, then the SD update path: one write path, and the
   whole image is checked before flash is touched.
-- ***About* shows the running copy** (A or B), only when the loader is present.
+- ***About* shows the running copy:** a *Firmware Copy* row on the Picco reads A or B under the
+  loader ("(on trial)" until the copy confirms) and "Single (no A/B loader)" without it.
+  Implemented (plan step 2.8).
 - **Loader-aware USB upload: later.** For now the USB upload and the web installer are
   documented as replacing the loader; the loader repository's tools can flash a copy for testing.
 - **Version scheme:** this fork releases `2.1.0-ab.1`, `2.1.0-ab.2`, … and stays tied to
