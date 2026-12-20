@@ -18,6 +18,7 @@
 #if FREEINK_DEVICE_PICCO
 #include <esp_flash.h>
 
+#include "PiccoAbMarker.h"
 #include "PiccoLoader.h"
 #endif
 
@@ -77,6 +78,8 @@ const char* resultName(Result r) {
       return "VERIFY_FAIL";
     case Result::BOOT_STATE_FAIL:
       return "BOOT_STATE_FAIL";
+    case Result::NOT_AB_CAPABLE:
+      return "NOT_AB_CAPABLE";
   }
   return "?";
 }
@@ -123,18 +126,33 @@ uint16_t runningPartitionChipId() {
 }
 
 namespace {
+// Markers scanned from the segment stream the hash pass already reads, so the
+// checks cost no extra I/O: the board tag everywhere, the A/B marker on the Picco.
+struct ImageScanners {
+  board_tag::Scanner tag;
+#if FREEINK_DEVICE_PICCO
+  picco_ab_marker::Scanner ab;
+#endif
+  void feed(const uint8_t* data, size_t len) {
+    tag.feed(data, len);
+#if FREEINK_DEVICE_PICCO
+    ab.feed(data, len);
+#endif
+  }
+};
+
 // Stream `length` bytes from `file` starting at the current read offset, feeding them through
 // both the XOR-checksum and SHA256 accumulators. Used by validateImageFile so the whole image
 // is verified end-to-end without holding it in RAM (ESP32-C3 only has ~380 KB).
 Result feedHashAndChecksum(HalFile& file, size_t length, uint8_t* xorAccum, mbedtls_sha256_context* sha, uint8_t* buf,
-                           board_tag::Scanner* tagScanner) {
+                           ImageScanners* scanners) {
   size_t remaining = length;
   while (remaining > 0) {
     const size_t want = std::min<size_t>(CHUNK, remaining);
     const int got = file.read(buf, want);
     if (got <= 0 || static_cast<size_t>(got) != want) return Result::READ_FAIL;
     if (sha) mbedtls_sha256_update(sha, buf, want);
-    if (tagScanner) tagScanner->feed(buf, want);
+    if (scanners) scanners->feed(buf, want);
     if (xorAccum) {
       uint8_t acc = *xorAccum;
       for (size_t i = 0; i < want; i++) acc ^= buf[i];
@@ -211,10 +229,9 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
 
   uint8_t xorAccum = CHECKSUM_SEED;
   size_t pos = HEADER_SIZE;
-  // Board tag: scanned from the same segment stream the hash pass already
-  // reads, so the check is free of extra I/O. Only a present-and-mismatched
-  // tag rejects; untagged images (forks, other projects) pass.
-  board_tag::Scanner tagScanner;
+  // Board tag: only a present-and-mismatched tag rejects; untagged images
+  // (forks, other projects) pass. A/B marker: see the check before OK below.
+  ImageScanners scanners;
 
   for (uint8_t i = 0; i < segCount; i++) {
     if (pos + SEG_HEADER_SIZE > fileSize) {
@@ -242,7 +259,7 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
       return Result::BAD_SEGMENTS;
     }
 
-    const Result feedRes = feedHashAndChecksum(file, dataLen, &xorAccum, &shaCtx, buf.get(), &tagScanner);
+    const Result feedRes = feedHashAndChecksum(file, dataLen, &xorAccum, &shaCtx, buf.get(), &scanners);
     if (feedRes != Result::OK) {
       mbedtls_sha256_free(&shaCtx);
       file.close();
@@ -251,8 +268,8 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
     pos += dataLen;
   }
 
-  if (tagScanner.mismatch()) {
-    LOG_ERR("FLASH", "validate: wrong board: image=%s device=%.*s", tagScanner.foundName(),
+  if (scanners.tag.mismatch()) {
+    LOG_ERR("FLASH", "validate: wrong board: image=%s device=%.*s", scanners.tag.foundName(),
             static_cast<int>(board_tag::boardNameLen()), board_tag::boardName());
     mbedtls_sha256_free(&shaCtx);
     file.close();
@@ -313,6 +330,16 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
 
   mbedtls_sha256_free(&shaCtx);
   file.close();
+
+#if FREEINK_DEVICE_PICCO
+  // Under the A/B loader, an image without the marker would boot on trial, never
+  // confirm and roll back after three starts: refuse it. Checked last, so a
+  // damaged or wrong-board file reports that first.
+  if (picco_loader::isPresent() && !scanners.ab.found()) {
+    LOG_ERR("FLASH", "validate: no A/B marker (%s): not a build for the A/B loader", picco_ab_marker::MARKER);
+    return Result::NOT_AB_CAPABLE;
+  }
+#endif
   return Result::OK;
 }
 

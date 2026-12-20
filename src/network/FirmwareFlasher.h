@@ -35,6 +35,7 @@ enum class Result {
   NO_HASH,          // Picco A/B: image has no appended SHA-256, which the loader requires
   VERIFY_FAIL,      // Picco A/B: the written copy does not read back with the image's hash
   BOOT_STATE_FAIL,  // Picco A/B: the TRIAL boot-state record could not be read or written
+  NOT_AB_CAPABLE,   // Picco A/B: image lacks the A/B marker (PiccoAbMarker.h), so it would never confirm
 };
 
 // Progress callback: called after every chunk write. `written`/`total` are bytes.
@@ -65,7 +66,8 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
 // Run this before flashing a candidate firmware so a truncated/corrupted/
 // wrong-board .bin never reaches otadata.
 // On a Picco under the A/B loader it also requires the appended SHA-256 (NO_HASH),
-// which the loader checks before it boots a copy.
+// which the loader checks before it boots a copy, and the A/B marker
+// (NOT_AB_CAPABLE, checked last), without which the new copy would never confirm.
 //
 // `partitionSize` is the size of the destination OTA partition; pass 0 to
 // skip the size-fits-partition check (e.g. when validating ahead of partition
