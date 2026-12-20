@@ -151,9 +151,13 @@ void OtaUpdateActivity::render(RenderLock&&) {
     // Percent label is drawn by BaseTheme::drawProgressBar; this slot is left intentionally empty
     // so the bytes line below stays at the same Y it was at when the activity drew its own percent.
     y += height + metrics.verticalSpacing;
-    renderer.drawCenteredText(
-        UI_10_FONT_ID, y,
-        (std::to_string(updater.getProcessedSize()) + " / " + std::to_string(updater.getTotalSize())).c_str());
+    // The Picco's bar spans the download and the flash write, so its byte count
+    // would read double the image size: show the bar only.
+    if (!BoardConfig::isPicco()) {
+      renderer.drawCenteredText(
+          UI_10_FONT_ID, y,
+          (std::to_string(updater.getProcessedSize()) + " / " + std::to_string(updater.getTotalSize())).c_str());
+    }
     if (progressOnly) {
       renderer.displayWindow(0, barY, pageWidth, pageHeight - barY);
       return;
@@ -206,7 +210,26 @@ void OtaUpdateActivity::runUpdateInstall() {
     LOG_DBG("OTA", "Update failed: %d", res);
     {
       RenderLock lock(*this);
-      failedDetail = res == OtaUpdater::WRONG_DEVICE_ERROR ? tr(STR_FIRMWARE_WRONG_DEVICE) : nullptr;
+      switch (res) {
+        case OtaUpdater::WRONG_DEVICE_ERROR:
+          failedDetail = tr(STR_FIRMWARE_WRONG_DEVICE);
+          break;
+        case OtaUpdater::NOT_AB_CAPABLE_ERROR:
+          failedDetail = tr(STR_FIRMWARE_NOT_AB);
+          break;
+        case OtaUpdater::RESTART_FIRST_ERROR:
+          failedDetail = tr(STR_FIRMWARE_RESTART_FIRST);
+          break;
+        case OtaUpdater::INVALID_FIRMWARE_ERROR:
+          failedDetail = tr(STR_INVALID_FIRMWARE);
+          break;
+        case OtaUpdater::WRITE_FAILED_ERROR:
+          failedDetail = tr(STR_FIRMWARE_WRITE_FAILED);
+          break;
+        default:
+          failedDetail = nullptr;
+          break;
+      }
       state = FAILED;
     }
     requestUpdate();

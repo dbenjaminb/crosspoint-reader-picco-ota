@@ -9,8 +9,9 @@
 // esp_partition_write + ota_boot::switchTo (no Arduino Update class, no
 // esp_image_verify — those reject our patched image on X4 silicon).
 //
-// Both the SD update activity and the OTA path land here. OTA first
-// downloads the firmware to an SD-card cache file, then calls this.
+// The SD update activity lands here, and so does the Wi-Fi update on a Picco
+// (OtaUpdater downloads the release asset to an SD-card file first). Other
+// boards' Wi-Fi updates stream straight into the OTA partition instead.
 
 namespace firmware_flash {
 
@@ -80,6 +81,11 @@ const char* resultName(Result r);
 // Whether this device offers the SD-card update: every board except the Picco,
 // and the Picco only under the A/B loader (its stock layout has one app slot).
 bool sdUpdateAvailable();
+
+// Whether this device offers the Wi-Fi update (Check for updates): the same
+// devices as the SD-card update, since a Picco's Wi-Fi update downloads to the
+// SD card and then takes the SD path.
+bool wifiUpdateAvailable();
 
 // Checks that need no image, for callers to run before the long validation pass.
 // On a Picco under the A/B loader: the boot state must be readable and the

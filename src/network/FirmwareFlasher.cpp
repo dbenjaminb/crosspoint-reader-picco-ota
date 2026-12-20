@@ -91,6 +91,8 @@ bool sdUpdateAvailable() {
   return !BoardConfig::isPicco();
 }
 
+bool wifiUpdateAvailable() { return sdUpdateAvailable(); }
+
 Result preflight() {
 #if FREEINK_DEVICE_PICCO
   if (picco_loader::isPresent()) {

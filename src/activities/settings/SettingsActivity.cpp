@@ -206,10 +206,9 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
 
   // OTA fetches this board's own release asset (see OtaUpdater); boards whose
-  // asset isn't published yet just report no update available. Wi-Fi updates
-  // are not wired for the Picco yet, so Check for updates stays hidden there;
-  // firmware_flash decides where the SD update is offered.
-  if (!BoardConfig::isPicco()) {
+  // asset isn't published yet just report no update available. firmware_flash
+  // decides where the Wi-Fi and SD updates are offered.
+  if (firmware_flash::wifiUpdateAvailable()) {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
   }
   if (firmware_flash::sdUpdateAvailable()) {
