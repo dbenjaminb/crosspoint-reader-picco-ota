@@ -34,6 +34,7 @@ enum MenuItem {
 #if FREEINK_DEVICE_PICCO
   ITEM_PANEL,
   ITEM_COPY,
+  ITEM_LOADER,
 #endif
   ITEM_RESOLUTION,
   ITEM_TOUCH,
@@ -63,6 +64,7 @@ const char* const menuNames[AboutActivity::ITEM_COUNT] = {
 #if FREEINK_DEVICE_PICCO
     "Display Panel",
     "Firmware Copy",
+    "Picco Loader",
 #endif
     "Resolution",
     "Touch",
@@ -187,6 +189,8 @@ void AboutActivity::onEnter() {
   } else {
     rowValues_[ITEM_COPY] = "Single (no A/B loader)";
   }
+  char loaderVer[32];
+  rowValues_[ITEM_LOADER] = picco_loader::loaderVersion(loaderVer, sizeof(loaderVer)) ? loaderVer : "None";
 #endif
   snprintf(buf, sizeof(buf), "%ux%u", static_cast<unsigned>(BoardConfig::ACTIVE.displayWidth),
            static_cast<unsigned>(BoardConfig::ACTIVE.displayHeight));

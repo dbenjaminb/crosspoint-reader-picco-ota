@@ -14,7 +14,7 @@ class AboutActivity final : public UiListActivity {
   explicit AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   // The Picco adds firmware-copy and panel rows, the EEGO A4 a UID row.
-  static constexpr int ITEM_COUNT = 14 + 2 * FREEINK_DEVICE_PICCO + FREEINK_DEVICE_EEGO_A4;
+  static constexpr int ITEM_COUNT = 14 + 3 * FREEINK_DEVICE_PICCO + FREEINK_DEVICE_EEGO_A4;
 
   void onEnter() override;
 

@@ -15,6 +15,9 @@ inline constexpr uint32_t kStateSector[2] = {0xF0000, 0xF1000};
 inline constexpr uint32_t kSectorSize = 0x1000;
 inline constexpr uint32_t kSlotAddr[2] = {0x100000, 0x820000};
 inline constexpr uint32_t kSlotSize = 0x720000;
+// The loader's own image (stage 1 + embedded stage 2), where Boox's bootloader
+// starts the app partition.
+inline constexpr uint32_t kLoaderAddr = 0xE0000;
 // esp_app_desc_t's offset in an ESP-IDF app image: 24-byte image header, 8-byte
 // segment header, then the first DROM segment, which starts with .flash.appdesc.
 inline constexpr uint32_t kAppDescOffset = 0x20;

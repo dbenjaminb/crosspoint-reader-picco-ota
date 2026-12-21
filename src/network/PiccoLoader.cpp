@@ -34,6 +34,25 @@ int runningSlot() {
 
 bool isPresent() { return runningSlot() != kNoSlot; }
 
+bool loaderVersion(char* out, size_t outSize) {
+  if (out == nullptr || outSize == 0) return false;
+  out[0] = '\0';
+  if (!isPresent()) return false;
+  // Read only: no write-permission wrap needed. esp_app_desc_t's layout is the
+  // same one the loader's stage1.c fills in (it pins it with a static_assert).
+  esp_app_desc_t desc;
+  if (esp_flash_read(nullptr, &desc, kLoaderAddr + kAppDescOffset, sizeof(desc)) != ESP_OK) {
+    LOG_ERR("PLDR", "loader app descriptor read failed");
+    return false;
+  }
+  if (desc.magic_word != ESP_APP_DESC_MAGIC_WORD) return false;
+  if (strncmp(desc.project_name, "picco-ab-loader", sizeof(desc.project_name)) != 0) return false;
+  desc.version[sizeof(desc.version) - 1] = '\0';
+  strncpy(out, desc.version, outSize - 1);
+  out[outSize - 1] = '\0';
+  return out[0] != '\0';
+}
+
 bool readState(BootState& out) {
   for (int i = 0; i < 2; ++i) {
     if (esp_flash_read(nullptr, &out.records[i], kStateSector[i], sizeof(BootRecord)) != ESP_OK) {

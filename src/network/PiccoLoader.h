@@ -19,6 +19,11 @@ bool isPresent();
 
 bool readState(BootState& out);
 
+// The loader's version string (its esp_app_desc_t.version, e.g. "20261221-picco"),
+// read from its image at kLoaderAddr. False without the loader (0xE0000 then holds
+// this firmware) or when the descriptor there is not the loader's.
+bool loaderVersion(char* out, size_t outSize);
+
 // Seals `rec`, erases the sector that does not hold `current`'s newest record,
 // writes `rec` there and reads it back. Refuses without the loader, because
 // then the boot-state sectors lie inside the running image. Needs the
